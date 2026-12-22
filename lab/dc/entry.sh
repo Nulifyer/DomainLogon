@@ -13,6 +13,9 @@ if [ ! -f /etc/samba/smb.conf ]; then
 
   samba-tool user create appuser 'App!Passw0rd'
   samba-tool user create sqlsvc 'Sql!Passw0rd'
+  samba-tool user create disabled 'App!Passw0rd'
+  samba-tool user disable disabled
+  samba-tool user create mustchange 'App!Passw0rd' --must-change-at-next-login
   samba-tool group add appgroup
   samba-tool group addmembers appgroup appuser
   for user in appuser sqlsvc; do
@@ -44,6 +47,10 @@ if [ ! -f /var/lib/samba/.dns-ready ]; then
     samba-tool dns add 127.0.0.1 corp.test sql1 A 10.89.77.30 "${admin[@]}"
     # SQL Server also resolves the bare NetBIOS domain name, CORP, as a host.
     samba-tool dns add 127.0.0.1 corp.test corp A 10.89.77.10 "${admin[@]}"
+    # A ticket cache written by MIT Kerberos, as a sidecar or a scheduled kinit would keep one.
+    printf '[realms]\n CORP.TEST = {\n  kdc = 127.0.0.1\n }\n' > /tmp/kinit.conf
+    KRB5_CONFIG=/tmp/kinit.conf kinit -c FILE:/keytabs/appuser.ccache -k -t /keytabs/appuser.keytab appuser@CORP.TEST
+    chmod 644 /keytabs/appuser.ccache
     touch /var/lib/samba/.dns-ready
   ) &
 fi

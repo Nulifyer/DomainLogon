@@ -83,3 +83,29 @@ services:
         condition: service_healthy
       sql:
         condition: service_healthy
+
+  # docker compose run --rm --build tests
+  tests: &tests
+    profiles: [tests]
+    build: &tests-build
+      context: ..
+      dockerfile: lab/tests/Dockerfile
+      target: extra
+    command: ["-noColor"]
+    networks: [corp]
+    volumes:
+      - ./resolv.conf:/etc/resolv.conf:ro
+      - keytabs:/keytabs:ro
+    depends_on:
+      files:
+        condition: service_healthy
+      sql:
+        condition: service_healthy
+
+  # The same tests in Microsoft's plain Alpine image, which has no ICU libraries. SQL cannot work there.
+  tests-plain:
+    <<: *tests
+    build:
+      <<: *tests-build
+      target: plain
+    command: ["-noColor", "-trait-", "Needs=ICU", "-trait-", "Speed=Slow"]

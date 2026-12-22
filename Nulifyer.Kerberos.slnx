@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Nulifyer.Kerberos/Nulifyer.Kerberos.csproj" />
+    <Project Path="src/Nulifyer.Kerberos.Sql/Nulifyer.Kerberos.Sql.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Nulifyer.Kerberos.Tests/Nulifyer.Kerberos.Tests.csproj" />
+  </Folder>
+</Solution>
