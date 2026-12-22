@@ -95,12 +95,14 @@ internal sealed class SmbOpenFile : IAsyncDisposable
                 while (next < buffer.Length && running.Count < ParallelTransfers)
                 {
                     var length = Math.Min(TransferSize, buffer.Length - next);
-                    running.Enqueue((ReadPartAsync(offset + next, buffer.Slice(next, length), cancellationToken), length));
+                    var part = buffer.Slice(next, length);
+                    var start = offset + next;
+                    running.Enqueue((Blocking.Detach(() => ReadPartAsync(start, part, cancellationToken)), length));
                     next += length;
                 }
 
                 var (task, wanted) = running.Peek();
-                var count = await task.ConfigureAwait(false);
+                var count = await Blocking.WaitFor(task).ConfigureAwait(false);
                 running.Dequeue();
                 total += count;
                 if (count < wanted)
@@ -112,7 +114,7 @@ internal sealed class SmbOpenFile : IAsyncDisposable
         finally
         {
             // They write into the caller's buffer, so none may outlive this call.
-            await Settle(running.Select(r => r.Task)).ConfigureAwait(false);
+            await SettleAsync(running.Select(r => r.Task)).ConfigureAwait(false);
         }
 
         return total;
@@ -126,7 +128,7 @@ internal sealed class SmbOpenFile : IAsyncDisposable
             return;
         }
 
-        var running = new Queue<Task>();
+        var running = new Queue<Task<bool>>();
         try
         {
             for (var next = 0; next < buffer.Length || running.Count > 0;)
@@ -134,17 +136,19 @@ internal sealed class SmbOpenFile : IAsyncDisposable
                 while (next < buffer.Length && running.Count < ParallelTransfers)
                 {
                     var length = Math.Min(TransferSize, buffer.Length - next);
-                    running.Enqueue(WritePartAsync(offset + next, buffer.Slice(next, length), cancellationToken));
+                    var part = buffer.Slice(next, length);
+                    var start = offset + next;
+                    running.Enqueue(Blocking.Detach(() => WritePartAsync(start, part, cancellationToken)));
                     next += length;
                 }
 
-                await running.Peek().ConfigureAwait(false);
+                await Blocking.WaitFor(running.Peek()).ConfigureAwait(false);
                 _ = running.Dequeue();
             }
         }
         finally
         {
-            await Settle(running).ConfigureAwait(false);
+            await SettleAsync(running).ConfigureAwait(false);
         }
     }
 
@@ -304,11 +308,11 @@ internal sealed class SmbOpenFile : IAsyncDisposable
 
     private static int CreditsFor(int length) => ((length - 1) / SmbCredit.BytesPerCredit) + 1;
 
-    private static async Task Settle(IEnumerable<Task> tasks)
+    private static async Task SettleAsync<T>(IEnumerable<Task<T>> tasks)
     {
         foreach (var task in tasks)
         {
-            await task.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            await ((Task)Blocking.WaitFor(task)).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
     }
 
@@ -352,7 +356,7 @@ internal sealed class SmbOpenFile : IAsyncDisposable
         return total;
     }
 
-    private async Task WritePartAsync(long offset, ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken)
+    private async Task<bool> WritePartAsync(long offset, ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken)
     {
         while (buffer.Length > 0)
         {
@@ -380,6 +384,8 @@ internal sealed class SmbOpenFile : IAsyncDisposable
             buffer = buffer[written..];
             offset += written;
         }
+
+        return true;
     }
 
     private async Task SetAsync(SmbFileInformation kind, byte[] data, CancellationToken cancellationToken, string? target = null)

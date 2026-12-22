@@ -3,6 +3,12 @@ namespace Nulifyer.Kerberos.Smb.Protocol;
 /// <summary>Turns server status codes into the exceptions that System.IO throws for the same problem.</summary>
 internal static class SmbError
 {
+    public const int NotADirectoryResult = unchecked((int)0x80070000) | 267;
+
+    /// <summary>True for a path that cannot exist: a name with forbidden characters, or an unknown share.</summary>
+    public static bool IsBadName(Exception e) =>
+        e is IOException && (e.HResult == (unchecked((int)0x80070000) | 123) || e.HResult == (unchecked((int)0x80070000) | 67));
+
     public static void ThrowIfFailed(NtStatus status, string path)
     {
         // The two highest bits are the severity. Warnings, such as a partial result, are for the caller to judge.

@@ -9,7 +9,7 @@ All of these were agreed by the user on 2026-12-22. Evidence for each is in `ref
 - 2026-12-22-linux-process-identity: On Linux the process identity is the `KRB5_CLIENT_KTNAME` keytab, then the `KRB5CCNAME` ticket cache file, then an error naming both. Evidence: reference/design.md.
 - 2026-12-22-service-account: A service account username and password is the main sign-in; keytabs are optional. Evidence: reference/examples.md.
 - 2026-12-22-two-entry-points: Files offer both `SmbFileSystem` (context passed in) and static `SmbFile` inside `using (kerberos.Use())`; SQL is always passed the context, because its pool opens connections at any time. Evidence: reference/examples.md.
-- 2026-12-22-framework: `net10.0` only. Evidence: PLAN.md.
+- 2026-12-22-framework: `net10.0` only, confirmed by the user: container apps choose their runtime (rejected for now: `net8.0`, `netstandard2.0`). Evidence: reference/findings.md. Revisit when: an app that cannot move to .NET 10 needs the packages.
 - 2026-12-22-delivery: Local git repository, one or more commits per verified phase, nothing pushed or published until the user asks. Evidence: PLAN.md.
 
 ## Open decisions

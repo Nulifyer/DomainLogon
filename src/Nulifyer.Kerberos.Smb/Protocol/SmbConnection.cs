@@ -79,7 +79,7 @@ internal sealed class SmbConnection : IAsyncDisposable
         var connection = new SmbConnection(server, context, options, socket);
         try
         {
-            _ = Task.Run(connection.ReceiveAsync, CancellationToken.None);
+            new Thread(connection.Receive) { IsBackground = true, Name = $"SMB {server}" }.Start();
             await connection.NegotiateAsync(cancellationToken).ConfigureAwait(false);
             await connection.SignInAsync(cancellationToken).ConfigureAwait(false);
             return connection;
@@ -107,12 +107,12 @@ internal sealed class SmbConnection : IAsyncDisposable
         {
             if (!trees.TryGetValue(share, out task) || task.IsFaulted || task.IsCanceled)
             {
-                task = Task.Run(() => ConnectTreeAsync(share), CancellationToken.None);
+                task = Blocking.RunOnThread(() => ConnectTreeAsync(share));
                 trees[share] = task;
             }
         }
 
-        return await task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        return await Blocking.WaitFor(task, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Forgets a share that the server no longer knows, so that the next call connects to it again.</summary>
@@ -216,10 +216,11 @@ internal sealed class SmbConnection : IAsyncDisposable
             socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveTime, 30);
             socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveInterval, 5);
             socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveRetryCount, 4);
+            socket.SendTimeout = (int)options.ResponseTimeout.TotalMilliseconds;
 
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             deadline.CancelAfter(options.ConnectTimeout);
-            await socket.ConnectAsync(server, options.Port, deadline.Token).ConfigureAwait(false);
+            await Blocking.WaitFor(ConnectSocketAsync(socket, server, options.Port, deadline.Token)).ConfigureAwait(false);
             return socket;
         }
         catch (Exception e) when (e is SocketException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
@@ -234,6 +235,12 @@ internal sealed class SmbConnection : IAsyncDisposable
             socket.Dispose();
             throw;
         }
+    }
+
+    private static async Task<bool> ConnectSocketAsync(Socket socket, string server, int port, CancellationToken cancellationToken)
+    {
+        await socket.ConnectAsync(server, port, cancellationToken).ConfigureAwait(false);
+        return true;
     }
 
     private async Task NegotiateAsync(CancellationToken cancellationToken)
@@ -401,7 +408,7 @@ internal sealed class SmbConnection : IAsyncDisposable
 
     private async Task RenewSignInAsync(int usedSignIn, bool isExpired, CancellationToken cancellationToken)
     {
-        await signingIn.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await Blocking.EnterAsync(signingIn, cancellationToken).ConfigureAwait(false);
         try
         {
             if (signInCount != usedSignIn)
@@ -538,7 +545,7 @@ internal sealed class SmbConnection : IAsyncDisposable
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            _ = AbandonAsync(entry, cleanUp);
+            _ = Blocking.Detach(() => AbandonAsync(entry, cleanUp));
             throw;
         }
     }
@@ -547,17 +554,31 @@ internal sealed class SmbConnection : IAsyncDisposable
     {
         try
         {
-            return await entry.Completion.Task.WaitAsync(options.ResponseTimeout, cancellationToken).ConfigureAwait(false);
+            // A wait with a time limit leaves a task that is not complete, and the await below then throws the timeout.
+            var isAnswered = !Blocking.IsActive || Wait(entry.Completion.Task, options.ResponseTimeout, cancellationToken);
+            return await entry.Completion.Task.WaitAsync(isAnswered ? options.ResponseTimeout : TimeSpan.Zero, cancellationToken).ConfigureAwait(false);
         }
         catch (TimeoutException) when (entry.AsyncId != 0)
         {
             // The server said that this one takes time, for example because another client holds the file.
-            return await entry.Completion.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            return await Blocking.WaitFor(entry.Completion.Task, cancellationToken).ConfigureAwait(false);
         }
         catch (TimeoutException e)
         {
             Abort(new IOException($"The file server {Server} did not answer within {options.ResponseTimeout.TotalSeconds:0} seconds.", e));
             throw Lost();
+        }
+    }
+
+    private static bool Wait(Task task, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return task.Wait((int)timeout.TotalMilliseconds, cancellationToken);
+        }
+        catch (AggregateException)
+        {
+            return true;
         }
     }
 
@@ -582,7 +603,7 @@ internal sealed class SmbConnection : IAsyncDisposable
 
     private async Task TransmitAsync(SmbRequest request, SmbCredit credit, PendingRequest entry)
     {
-        await sending.WaitAsync().ConfigureAwait(false);
+        await Blocking.EnterAsync(sending).ConfigureAwait(false);
         try
         {
             var creditRequest = credit.Charge == 0 ? 0 : credit.Charge + Math.Clamp(CreditTarget - credits.Available, 0, 64);
@@ -597,8 +618,16 @@ internal sealed class SmbConnection : IAsyncDisposable
             }
 
             var packet = request.Finish(entry.IsEncrypted ? keys!.Sealer : null, sessionId);
-            using var deadline = new CancellationTokenSource(options.ResponseTimeout);
-            await stream.WriteAsync(packet, deadline.Token).ConfigureAwait(false);
+            if (Blocking.IsActive)
+            {
+                stream.Write(packet.Span);
+            }
+            else
+            {
+                using var deadline = new CancellationTokenSource(options.ResponseTimeout);
+                await stream.WriteAsync(packet, deadline.Token).ConfigureAwait(false);
+            }
+
             MarkUsed();
         }
         catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException or CryptographicException)
@@ -612,14 +641,15 @@ internal sealed class SmbConnection : IAsyncDisposable
         }
     }
 
-    private async Task ReceiveAsync()
+    /// <summary>Reads all responses, on a thread of its own, so that they arrive even when the thread pool is busy.</summary>
+    private void Receive()
     {
         try
         {
             var prefix = new byte[4];
             while (true)
             {
-                await stream.ReadExactlyAsync(prefix).ConfigureAwait(false);
+                stream.ReadExactly(prefix);
                 var length = BinaryPrimitives.ReadInt32BigEndian(prefix);
                 if (length is < SmbRequest.HeaderLength or > MaxPacket)
                 {
@@ -630,7 +660,7 @@ internal sealed class SmbConnection : IAsyncDisposable
                 SmbResponse? response = null;
                 try
                 {
-                    await stream.ReadExactlyAsync(buffer.AsMemory(0, length)).ConfigureAwait(false);
+                    stream.ReadExactly(buffer, 0, length);
                     response = Unwrap(buffer, length, out var wasEncrypted);
                     if (Accept(response, wasEncrypted))
                     {

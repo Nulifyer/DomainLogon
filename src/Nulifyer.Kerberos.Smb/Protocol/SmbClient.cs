@@ -61,7 +61,7 @@ internal sealed class SmbClient : IAsyncDisposable
                 && !(task.IsCompletedSuccessfully && task.Result.IsClosed);
             if (!isUsable)
             {
-                task = Task.Run(() => SmbConnection.OpenAsync(server, context, options, CancellationToken.None), CancellationToken.None);
+                task = Blocking.RunOnThread(() => SmbConnection.OpenAsync(server, context, options, CancellationToken.None));
                 connections[server] = task;
             }
             else if (task!.IsCompletedSuccessfully)
@@ -72,7 +72,7 @@ internal sealed class SmbClient : IAsyncDisposable
         }
 
         // Callers share one attempt, so one giving up must not cancel it for the rest.
-        return await task!.WaitAsync(cancellationToken).ConfigureAwait(false);
+        return await Blocking.WaitFor(task!, cancellationToken).ConfigureAwait(false);
     }
 
     public async ValueTask DisposeAsync()

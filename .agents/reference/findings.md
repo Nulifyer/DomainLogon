@@ -47,3 +47,15 @@ Observed 2026-12-22 with `lab/`: Samba 4.22 AD, SQL Server 2022 CU28 and 2025 CU
 | Samba cannot write `security.*` attributes in a rootless container. | `lab/dc/entry.sh` |
 | SQL Server resolves the bare domain name `CORP` as a host, and needs PTR records that return full names. | `lab/dc/entry.sh` |
 | Podman's own DNS answers reverse lookups with container names. | `resolv.conf` mounts in `lab/compose.yaml` |
+
+## Older .NET versions
+
+Checked 2026-12-22 by compiling the code for each target.
+
+- `net8.0` (which also serves .NET 9) needs little: an alias for `System.Threading.Lock`, `Aes.Key` in place of `Aes.SetKey`, and SqlClient 7.1.2. The `-extra` Alpine images exist for 8.0 and 9.0. Nothing was run on them.
+- SqlClient 8.0.0 supports only .NET 10 and .NET Framework. Its `netstandard2.0` assembly is a stub, 92 KB against 1.7 MB.
+- `netstandard2.0` and `netstandard2.1` lack many of the APIs used. Neither they nor `Microsoft.Bcl.Cryptography` offers AES-GCM and AES-CCM for .NET Framework, which encrypted shares need.
+
+## SMB signing
+
+Samba 4.22.11 in the lab signs with AES-CMAC only. It refuses AES-GMAC because that reuses nonces when a session gets a second connection. The client therefore uses AES-CMAC everywhere. Every SMB 3 server supports it.

@@ -41,7 +41,7 @@ internal sealed class SmbCreditWindow
         }
 
         await using var registration = cancellationToken.UnsafeRegister(static (state, token) => ((TaskCompletionSource<SmbCredit>)state!).TrySetCanceled(token), waiter).ConfigureAwait(false);
-        return await waiter.Task.ConfigureAwait(false);
+        return await Blocking.WaitFor(waiter.Task, CancellationToken.None).ConfigureAwait(false);
     }
 
     public void Grant(int credits)

@@ -18,4 +18,18 @@
     <Using Include="Xunit" />
   </ItemGroup>
 
+  <!-- Compiles the share contract tests a second time against System.IO. -->
+  <Target Name="GenerateSystemIOContractTests" BeforeTargets="CoreCompile" Inputs="Contract/ShareContractTests.cs;$(MSBuildProjectFullPath)" Outputs="$(IntermediateOutputPath)SystemIOContractTests.cs">
+    <PropertyGroup>
+      <ContractSource>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/Contract/ShareContractTests.cs'))</ContractSource>
+      <ContractSource>$(ContractSource.Replace('Nulifyer.Kerberos.Smb.Smb', 'System.IO.').Replace('class ShareContractTests', 'class SystemIOContractTests').Replace('ContractFolder.OnShare', 'ContractFolder.OnDisk'))</ContractSource>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(IntermediateOutputPath)SystemIOContractTests.cs" Lines="$([MSBuild]::Escape($(ContractSource)))" Overwrite="true" />
+  </Target>
+  <Target Name="IncludeSystemIOContractTests" AfterTargets="GenerateSystemIOContractTests" BeforeTargets="CoreCompile">
+    <ItemGroup>
+      <Compile Include="$(IntermediateOutputPath)SystemIOContractTests.cs" />
+    </ItemGroup>
+  </Target>
+
 </Project>

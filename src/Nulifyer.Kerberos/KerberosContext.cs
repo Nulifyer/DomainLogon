@@ -148,14 +148,7 @@ public sealed class KerberosContext : IDisposable
     }
 
     /// <summary>For callers that cannot await, such as SqlClient's sign-in callback.</summary>
-    internal KerberosTicket GetTicket(string service)
-    {
-        // With a UI's synchronization context, blocking here would wait for work queued to the blocked thread.
-        var task = SynchronizationContext.Current is null
-            ? GetTicketAsync(service)
-            : Task.Run(() => GetTicketAsync(service));
-        return task.GetAwaiter().GetResult();
-    }
+    internal KerberosTicket GetTicket(string service) => Blocking.Run(() => GetTicketAsync(service));
 
     /// <summary>Forgets the tickets and closes the connections made with this context.</summary>
     public void Dispose()
@@ -203,7 +196,7 @@ public sealed class KerberosContext : IDisposable
         }
 
         // Callers share one sign-in, so one caller giving up must not cancel it for the rest.
-        return await task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        return await Blocking.WaitFor(task, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<SignedInSession> SignInCoreAsync(SignedInSession? previous)

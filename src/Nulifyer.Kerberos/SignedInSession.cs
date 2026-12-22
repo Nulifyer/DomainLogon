@@ -112,15 +112,15 @@ internal sealed class SignedInSession
         var request = new RequestServiceTicket { ServicePrincipalName = service };
         if (client.Cache.GetCacheItem<KerberosClientCacheEntry>(service).IsValid())
         {
-            return await client.GetServiceTicket(request, cancellationToken).ConfigureAwait(false);
+            return await Blocking.WaitFor(client.GetServiceTicket(request, cancellationToken)).ConfigureAwait(false);
         }
 
         // One caller asks the domain controller, and the rest then find the ticket in the cache.
         var gate = gates.GetOrAdd(service, static _ => new SemaphoreSlim(1));
-        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await Blocking.EnterAsync(gate, cancellationToken).ConfigureAwait(false);
         try
         {
-            return await client.GetServiceTicket(request, cancellationToken).ConfigureAwait(false);
+            return await Blocking.WaitFor(client.GetServiceTicket(request, cancellationToken)).ConfigureAwait(false);
         }
         finally
         {
