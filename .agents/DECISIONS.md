@@ -1,0 +1,19 @@
+# Decisions
+
+All of these were agreed by the user on 2026-12-22. Evidence for each is in `reference/findings.md`.
+
+## Binding decisions
+- 2026-12-22-libraries: Kerberos.NET inside the core and Microsoft.Data.SqlClient for SQL, with our own SMB client; the only existing C# SMB client is synchronous and does not handle expired sessions (rejected: SMBLibrary, writing Kerberos or TDS ourselves). Evidence: reference/findings.md.
+- 2026-12-22-runtime-image: Apps that use SQL run on `runtime:10.0-alpine-extra` or `aspnet:10.0-alpine-extra`; SqlClient refuses to run without ICU. Evidence: reference/findings.md. Revisit when: SqlClient supports globalization-invariant mode.
+- 2026-12-22-windows-process-identity: On Windows the process identity goes through `System.IO` and SqlClient's own sign-in; that keeps Windows' DFS, caching and managed accounts (rejected: our SMB client there too). Evidence: reference/design.md.
+- 2026-12-22-linux-process-identity: On Linux the process identity is the `KRB5_CLIENT_KTNAME` keytab, then the `KRB5CCNAME` ticket cache file, then an error naming both. Evidence: reference/design.md.
+- 2026-12-22-service-account: A service account username and password is the main sign-in; keytabs are optional. Evidence: reference/examples.md.
+- 2026-12-22-two-entry-points: Files offer both `SmbFileSystem` (context passed in) and static `SmbFile` inside `using (kerberos.Use())`; SQL is always passed the context, because its pool opens connections at any time. Evidence: reference/examples.md.
+- 2026-12-22-framework: `net10.0` only. Evidence: PLAN.md.
+- 2026-12-22-delivery: Local git repository, one or more commits per verified phase, nothing pushed or published until the user asks. Evidence: PLAN.md.
+
+## Open decisions
+- Licence and package credits: the user handles these. No licence file or licence metadata is added.
+
+## Superseded decisions
+- None.

@@ -1,0 +1,85 @@
+# Active Directory lab. Every password here is a throwaway test value.
+# Containers ask the AD server for DNS directly (resolv.conf mount): the container
+# engine's own DNS answers reverse lookups with container names, which breaks SPNs.
+name: nulifyer-kerberos-lab
+
+networks:
+  corp:
+    ipam:
+      config:
+        - subnet: 10.89.77.0/24
+
+volumes:
+  keytabs:
+
+services:
+  dc:
+    build: ./dc
+    hostname: dc1.corp.test
+    networks:
+      corp:
+        ipv4_address: 10.89.77.10
+    volumes:
+      - keytabs:/keytabs
+    healthcheck:
+      test: ["CMD", "test", "-f", "/var/lib/samba/.dns-ready"]
+      interval: 2s
+      retries: 60
+
+  files:
+    build: ./files
+    hostname: files1.corp.test
+    networks:
+      corp:
+        ipv4_address: 10.89.77.20
+    volumes:
+      - ./resolv.conf:/etc/resolv.conf:ro
+    depends_on:
+      dc:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wbinfo -p && smbclient -L localhost -N -m SMB3"]
+      interval: 2s
+      retries: 60
+
+  sql:
+    image: mcr.microsoft.com/mssql/server:${SQL_TAG:-2022-latest}
+    hostname: sql1.corp.test
+    networks:
+      corp:
+        ipv4_address: 10.89.77.30
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: Lab!Passw0rd
+    volumes:
+      - ./resolv.conf:/etc/resolv.conf:ro
+      - keytabs:/keytabs:ro
+      - ./sql/mssql.conf:/var/opt/mssql/mssql.conf:ro
+      - ./sql/krb5.conf:/etc/krb5.conf:ro
+      - ./sql/logger.ini:/var/opt/mssql/logger.ini:ro
+      - ./sql/init.sql:/init.sql:ro
+    depends_on:
+      dc:
+        condition: service_healthy
+    healthcheck:
+      # Healthy once the AD logins exist, which also proves SQL Server can reach the domain.
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -b -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -i /init.sql"]
+      interval: 3s
+      retries: 60
+
+  # docker compose run --rm probe [expiry]
+  probe:
+    profiles: [probe]
+    build:
+      context: ./probe
+      target: ${PROBE_TARGET:-extra}
+    networks: [corp]
+    volumes:
+      - ./resolv.conf:/etc/resolv.conf:ro
+      - keytabs:/keytabs:ro
+    depends_on:
+      files:
+        condition: service_healthy
+      sql:
+        condition: service_healthy

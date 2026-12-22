@@ -1,0 +1,49 @@
+# Feasibility findings
+
+Observed 2026-12-22 with `lab/`: Samba 4.22 AD, SQL Server 2022 CU28 and 2025 CU11, Kerberos.NET 4.6.168, SMBLibrary 1.5.8.1, SqlClient 8.0.0, .NET 10.0.16.
+
+## Client
+
+| Finding | Basis |
+| --- | --- |
+| The original problem reproduces: SqlClient's built-in sign-in needs `libgssapi_krb5.so.2`, which Alpine images lack. | Probe |
+| Tickets from a password and from a keytab work in pure C#. | Probe |
+| `SqlConnection.SspiContextProvider` (public since SqlClient 7.0) accepts our token. SQL Server reports `CORP\appuser via KERBEROS`. | Probe |
+| Signed and encrypted SMB 3.1.1 work on plain `runtime:10.0-alpine`. | Probe |
+| SqlClient throws "Globalization Invariant Mode is not supported" on plain `10.0-alpine`. App settings cannot override it, because SqlClient also reads the image's environment variable. | Probe, and `LocalAppContextSwitches.cs` |
+| SQL works on `10.0-alpine-extra` as shipped. It also works on plain `10.0-alpine` with the ICU files copied from the SDK image and `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=false`. Image sizes were 149 MB and 153 MB, against 110 MB for plain. | Probe |
+| Microsoft's app-local ICU package has no musl (Alpine) build. | NuGet |
+| An open SQL connection keeps working after its ticket expires. | Probe, `expiry` |
+| An open SMB session fails after its ticket expires, with `STATUS_NETWORK_SESSION_EXPIRED` (0xC000035C). MS-SMB2 expects the client to reauthenticate and retry. | Probe, `expiry` |
+| Kerberos.NET does not sign in again once its TGT has expired, so the core package must. | Probe, `expiry` |
+| 40 concurrent opens through one provider used 10 pooled connections. | Probe |
+| SqlClient's pool key includes the provider by reference. A new provider for each connection would give each its own pool. | `ConnectionPoolKey.cs` |
+| SqlClient writes per-connection state into the shared provider, so a provider must not serve different servers. | `SspiContextProvider.cs`; race not reproduced |
+| The provider call is synchronous and receives no TLS channel binding, so a server that requires Extended Protection would probably refuse it. | Source; not tested |
+| Kerberos.NET ships no SRV lookup for Linux. A small C# resolver was enough. | Source and probe |
+| SMBLibrary's file API is synchronous, and its client has no session-expiry handling. | Source |
+| SqlClient 8.0.0 pulls `Microsoft.Bcl.Cryptography` 10.0.15, flagged by GHSA-jhxf-6qff-p2jg. 10.0.16 is published. | Restore warning |
+
+## App shapes
+
+| Finding | Basis |
+| --- | --- |
+| An MVC app on `aspnet:10.0-alpine-extra`, with one singleton factory injected into a controller, signed in on 33 of 33 requests, 30 of them concurrent. | Throwaway app |
+| A single-file `app.cs` job on `runtime:10.0-alpine-extra`, configured by `appsettings.json`, signed in. | Throwaway app |
+| `dotnet publish app.cs` does not copy `appsettings.json`; the Dockerfile must. | Throwaway app |
+| `dotnet publish app.cs` defaults to native AOT, which fails on the SDK Alpine image for lack of a linker. `#:property PublishAot=false` fixes it. Whether the libraries work under AOT is untested. | Throwaway app |
+| SqlLinqer 4.0.0-rc.8 works unchanged: `AddSqlLinqer(sql.CreateConnection, ...)` and `ConnectionFactoryConnector`. Reads, inserts, generated keys and a caller's transaction were run. Streaming, TVP inserts and stored procedures were not. | Throwaway apps |
+| Password sign-in works for SMB reads, writes, listing and moves. | Throwaway apps |
+| On Linux, `Path.GetFileName` returns a whole `\\server\share\file` path unchanged. | Throwaway app |
+| Samba answers a search with no matches with `STATUS_NO_SUCH_FILE`. | Throwaway app |
+| Kerberos sign-in with the NetBIOS domain name (`CORP`) fails: no domain controller is found for it. | `smbclient` |
+| The user's apps use snake_case setting names, direct `GetValue` reads and concrete singletons. | `DocReader/Program.cs` |
+
+## Lab
+
+| Finding | Where it is handled |
+| --- | --- |
+| Samba provisioning crashes in a rootless container, because it maps groups to IDs from 3000000 up. | `lab/dc/Dockerfile` |
+| Samba cannot write `security.*` attributes in a rootless container. | `lab/dc/entry.sh` |
+| SQL Server resolves the bare domain name `CORP` as a host, and needs PTR records that return full names. | `lab/dc/entry.sh` |
+| Podman's own DNS answers reverse lookups with container names. | `resolv.conf` mounts in `lab/compose.yaml` |
