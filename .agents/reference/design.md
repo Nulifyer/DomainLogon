@@ -4,7 +4,7 @@ Agreed 2026-12-22.
 
 ## What callers write
 
-[examples.md](examples.md) has complete, lab-run setup and usage code for an MVC app and a console job, both with SqlLinqer.
+`samples/` has a complete MVC app and a single-file console job, both with SqlLinqer. `lab/samples/check.sh` runs them.
 
 Both app types use the same three classes: `KerberosContext`, `KerberosSqlConnectionFactory` and `SmbFileSystem`. All are thread-safe and meant to be created once.
 
@@ -17,7 +17,7 @@ Both app types use the same three classes: `KerberosContext`, `KerberosSqlConnec
 - `CreateConnection()` returns an unopened `SqlConnection` for libraries that open it themselves, such as SqlLinqer, Dapper and EF Core. The ticket is then fetched during `Open`, synchronously when none is cached. `OpenAsync()` avoids that.
 - Every file operation has sync and async forms, as in `System.IO`.
 - Web apps inject `SmbFileSystem`; jobs can use the static `SmbFile` inside `Use()`. With no scope, `SmbFile` uses the process identity.
-- There is no `AddKerberos` extension and no configuration package dependency: the setup lines in the examples are all there is.
+- There is no `AddKerberos` extension and no configuration package dependency: the setup lines in the samples are all there is.
 
 ## Lifetimes
 
@@ -45,10 +45,11 @@ The rule: keep the credential source, not the ticket.
 - It never turns on `TrustServerCertificate`.
 
 **Nulifyer.Kerberos.Smb** owns the SMB 3 client and the file API.
-- Dialects 3.0, 3.0.2 and 3.1.1. Signing always, encryption when the server or caller asks.
+- Dialects 3.0, 3.0.2 and 3.1.1. Signing always, encryption when the server or the share requires it.
 - One TCP connection and session for each server and identity, shared by concurrent requests and closed when idle.
 - On session expiry: reauthenticate the same session, then retry the refused request once.
-- A dropped connection fails open streams with `IOException`. New calls reconnect. Durable handles are phase 4.
+- A dropped connection fails open streams with `IOException`. New calls reconnect, and opening an existing file is repeated once. There are no durable handles: an open stream does not survive a lost connection.
+- DFS: a server that answers `PathNotCovered` is asked for the link's targets. A path that starts with the account's domain goes to a domain controller first. Answers are cached for as long as the server says, between 30 seconds and an hour, and the first target that answers is used from then on.
 - A search that matches nothing returns an empty list, although the server answers with an error status.
 - NTSTATUS codes map to the exceptions `System.IO` throws, with matching `HResult` values.
 - `SmbPath` replaces `System.IO.Path` for share paths: on Linux, `Path.GetFileName` does not split on `\`.

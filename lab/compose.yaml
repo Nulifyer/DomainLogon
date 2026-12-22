@@ -68,22 +68,6 @@ services:
       interval: 3s
       retries: 60
 
-  # docker compose run --rm probe [expiry]
-  probe:
-    profiles: [probe]
-    build:
-      context: ./probe
-      target: ${PROBE_TARGET:-extra}
-    networks: [corp]
-    volumes:
-      - ./resolv.conf:/etc/resolv.conf:ro
-      - keytabs:/keytabs:ro
-    depends_on:
-      files:
-        condition: service_healthy
-      sql:
-        condition: service_healthy
-
   # docker compose run --rm --build tests
   tests: &tests
     profiles: [tests]

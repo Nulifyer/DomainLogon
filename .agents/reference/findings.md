@@ -4,6 +4,8 @@ Observed 2026-12-22 with `lab/`: Samba 4.22 AD, SQL Server 2022 CU28 and 2025 CU
 
 ## Client
 
+"Probe" is the feasibility program at commit 53879c9, `lab/probe`. The lab tests have replaced it.
+
 | Finding | Basis |
 | --- | --- |
 | The original problem reproduces: SqlClient's built-in sign-in needs `libgssapi_krb5.so.2`, which Alpine images lack. | Probe |
@@ -59,3 +61,22 @@ Checked 2026-12-22 by compiling the code for each target.
 ## SMB signing
 
 Samba 4.22.11 in the lab signs with AES-CMAC only. It refuses AES-GMAC because that reuses nonces when a session gets a second connection. The client therefore uses AES-CMAC everywhere. Every SMB 3 server supports it.
+
+## DFS in Samba
+
+- A listing marks a DFS link with reparse tag 0x8000000A in the field for the extended attribute size.
+- Opening a link itself as a directory with the "open reparse point" option gives `STATUS_NOT_A_DIRECTORY`, not `STATUS_PATH_NOT_COVERED`.
+- The domain controller answers `\\corp.test\sysvol` for both the DNS name and the short name. Domain-based namespaces on file servers, which only Windows domains have, were not tested.
+
+## Throughput
+
+Measured 2026-12-22 with a 512 MB file between containers on one 16-thread machine, in MB/s. The client ran in `runtime:10.0-alpine` and `smbclient` 4.22 in the file server's own container, so the comparison is rough.
+
+| Share | Client | Upload | Download |
+| --- | --- | --- | --- |
+| Signed | This library, 3 runs | 267 to 346 | 469 to 580 |
+| Signed | `smbclient`, 3 runs | 476 to 524 | 415 to 643 |
+| Encrypted | This library, 3 runs | 507 to 791 | 686 to 782 |
+| Encrypted | `smbclient`, 3 runs | 1211 to 1377 | 689 to 776 |
+
+1000 small files, one after another: 0.5 s to write, 0.4 s to read. Signing and sending run one request at a time on each connection, which is the likely limit for uploads.

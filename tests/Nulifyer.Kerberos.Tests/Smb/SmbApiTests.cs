@@ -13,7 +13,9 @@ public sealed class SmbApiTests
         "CreateTempSubdirectory", "GetCurrentDirectory", "SetCurrentDirectory", "GetDirectoryRoot", "GetLogicalDrives", "GetParent",
         "GetCreationTime", "GetCreationTimeUtc", "SetCreationTime", "SetCreationTimeUtc",
         "GetLastAccessTime", "GetLastAccessTimeUtc", "SetLastAccessTime", "SetLastAccessTimeUtc",
-        "GetLastWriteTime", "GetLastWriteTimeUtc", "SetLastWriteTime", "SetLastWriteTimeUtc"
+        "GetLastWriteTime", "GetLastWriteTimeUtc", "SetLastWriteTime", "SetLastWriteTimeUtc",
+        // New in .NET 11
+        "CreateHardLink", "OpenNullHandle"
     ];
 
     [Theory]

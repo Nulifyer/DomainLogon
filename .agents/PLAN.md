@@ -15,12 +15,12 @@ Request source: user request of 2026-12-22. Confirmed there:
 - Two kinds of app use it, both with `appsettings.json`: MVC web apps with dependency injection set up in `Program.cs`, and console apps such as scheduled jobs, without dependency injection and sometimes a single `Program.cs` file.
 
 ## Success conditions
-- [ ] An app on the `-extra` Alpine runtime image, with no package installed in that stage, opens SQL Server as an AD account and runs queries through an ordinary `SqlConnection`.
-- [ ] The same app reads, writes, streams, lists, moves and deletes files on a signed share and on an encrypted share.
-- [ ] An MVC app and a single-file console job in the lab use the same types, configured from `appsettings.json`.
-- [ ] Both work with a password, a keytab and the process identity.
-- [ ] SQL and SMB keep working, with no caller action, for longer than one ticket lifetime.
-- [ ] One contract test suite passes against `System.IO` on a local folder and against `SmbFile` on a share, including exception types and `HResult`.
+- [x] An app on the `-extra` Alpine runtime image, with no package installed in that stage, opens SQL Server as an AD account and runs queries through an ordinary `SqlConnection`.
+- [x] The same app reads, writes, streams, lists, moves and deletes files on a signed share and on an encrypted share.
+- [x] An MVC app and a single-file console job in the lab use the same types, configured from `appsettings.json`.
+- [x] Both work with a password, a keytab and the process identity.
+- [x] SQL and SMB keep working, with no caller action, for longer than one ticket lifetime.
+- [x] One contract test suite passes against `System.IO` on a local folder and against `SmbFile` on a share, including exception types and `HResult`.
 - [ ] The packages pass the same scenarios on Windows against a real Active Directory domain.
 
 ## Scope
@@ -36,12 +36,9 @@ Out: NTLM, SMB1, Kerberos server side, a new TDS (SQL protocol) client, `FileSys
 [reference/design.md](reference/design.md) holds the agreed design.
 
 ## Phases
-0. Feasibility: done. Evidence in [reference/findings.md](reference/findings.md).
-1. Core and SQL: credentials, SRV discovery, ticket renewal, connection factory. Closes when the SQL lab tests pass on the agreed images from an MVC app and a single-file job, including a new connection after the first TGT expired.
-2. SMB protocol client: connect, sign, encrypt, reauthenticate. Closes when the raw read and write tests pass on both shares, and an open handle survives ticket expiry.
-3. `System.IO`-style API over it. Closes when the shared contract suite passes against both targets.
-4. Resilience and reach: DFS, reconnect, parallel transfers, throughput baseline. Closes when a DFS path resolves in the lab and a restarted file server is recovered from.
-5. Windows and real AD check, then 1.0. Closes when the lab scenarios pass on a Windows Server domain.
+Phases 0 to 4 are done: feasibility, core and SQL, the SMB client, the `System.IO` API, and DFS with recovery from restarts.
+
+5. Windows and real AD check, then 1.0. Closes when the lab scenarios pass on a Windows Server domain, with the packages running on Windows and on Linux.
 
 ## Open planning questions
 - None.

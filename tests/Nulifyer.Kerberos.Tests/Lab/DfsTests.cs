@@ -79,16 +79,15 @@ public sealed class DfsTests : IDisposable
     [LabFact]
     public void A_namespace_lists_its_links_and_searches_behind_them()
     {
-        shares.Directory.CreateDirectory($@"{Target}\{name}");
-        shares.File.WriteAllText($@"{Target}\{name}\{name}.txt", "a");
+        var file = $@"{Namespace}\folder\secure\{name}.txt";
+        shares.File.WriteAllText(file, "a");
 
         Assert.Contains($@"{Namespace}\data", shares.Directory.GetDirectories(Namespace));
         Assert.Contains($@"{Namespace}\folder\secure", shares.Directory.GetDirectories($@"{Namespace}\folder"));
-
         // The namespace also has broken links, so the search starts at a folder without them.
-        Assert.Contains(
-            shares.Directory.EnumerateFileSystemEntries($@"{Namespace}\folder", "*", SearchOption.AllDirectories),
-            path => path.StartsWith($@"{Namespace}\folder\secure\", StringComparison.Ordinal));
+        Assert.Equal([file], shares.Directory.GetFiles($@"{Namespace}\folder", $"{name}*", SearchOption.AllDirectories));
+
+        shares.File.Delete(file);
     }
 
     [LabFact]
