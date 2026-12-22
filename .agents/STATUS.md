@@ -22,6 +22,7 @@ All on 2026-12-22, with the slow ticket-expiry tests unless noted. Skipped tests
 - On Windows Server 2025 itself: 253 tests, 0 failed, 5 skipped.
 - Alpine against Samba and SQL Server 2022: 253 tests, 0 failed, 7 skipped.
 - Plain `runtime:10.0-alpine`, without slow tests: 239 tests, 0 failed, against Windows and against Samba.
+- .NET 11.0.1 Alpine images against Samba, without slow tests: 249 tests on `-extra` and 239 on plain, 0 failed.
 - `lab/samples/check.sh`: both sample apps passed.
 - By hand: on Windows, the process identity and a passed-in account, each for a share, a DFS path, a local file and SQL Server.
 - By hand: sign-in failed with `NoDomainController` while the only controller was down, and worked again within 5 seconds of its start.
