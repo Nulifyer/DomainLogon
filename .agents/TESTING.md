@@ -23,6 +23,9 @@ SQL_TAG=2025-latest docker compose up -d --wait sql               # then run the
 docker compose down -v
 ```
 
+## Performance
+`lab/bench` measures speed, processor time and memory of one scenario in one process. `lab/bench/run.sh` says how to start it, and `-r` adds network delay. Compare with the results in [reference/findings.md](reference/findings.md#throughput-and-memory).
+
 ## Windows check
 [lab/windows/README.md](../lab/windows/README.md) sets up a Windows Server guest and runs the same tests against it from Alpine, and inside it. `WindowsAccountTests` runs only there. On another computer joined to a domain, set `DOMAINPASS_DOMAIN`, `DOMAINPASS_USERNAME` and `DOMAINPASS_PASSWORD` to a normal account other than the one running the tests, then run the fast checks.
 

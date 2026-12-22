@@ -1,0 +1,5 @@
+# Keeps the shares in memory, so that the disk does not decide the result. See run.sh.
+services:
+  files:
+    tmpfs:
+      - /srv:size=6g

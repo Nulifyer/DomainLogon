@@ -42,4 +42,4 @@ Phases 0 to 5 are done: feasibility, core and SQL, the SMB client, the `System.I
 6. Release 1.0. Starts when the user asks for it.
 
 ## Open planning questions
-- None.
+- Whether to improve, before 1.0, the memory of parallel downloads and the speed of streams and uploads on slower networks. See the throughput section of reference/findings.md.

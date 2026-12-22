@@ -82,15 +82,39 @@ Samba 4.22.11 in the lab signs with AES-CMAC only. It refuses AES-GMAC because t
 - Opening a link itself as a directory with the "open reparse point" option gives `STATUS_NOT_A_DIRECTORY`, not `STATUS_PATH_NOT_COVERED`.
 - The domain controller answers `\\corp.test\sysvol` for both the DNS name and the short name. Domain-based namespaces on file servers exist only in Windows domains, and work: see `lab/windows/dfs.ps1`.
 
-## Throughput
+## Throughput and memory
 
-Measured 2026-12-22 with a 512 MB file between containers on one 16-thread machine, in MB/s. The client ran in `runtime:10.0-alpine` and `smbclient` 4.22 in the file server's own container, so the comparison is rough.
+Measured 2026-12-22 with `lab/bench`, commit d016cb0, on one 16-thread Ryzen 7 3700X. Median of 3 runs in MB/s unless noted. Shares were in memory, and the client ran in `runtime:10.0-alpine`. Network delay came from a relay, 1 run each.
 
-| Share | Client | Upload | Download |
-| --- | --- | --- | --- |
-| Signed | This library, 3 runs | 267 to 346 | 469 to 580 |
-| Signed | `smbclient`, 3 runs | 476 to 524 | 415 to 643 |
-| Encrypted | This library, 3 runs | 507 to 791 | 686 to 782 |
-| Encrypted | `smbclient`, 3 runs | 1211 to 1377 | 689 to 776 |
+| Work | Signed | Encrypted | Signed, 1 ms round trip | Signed, 10 ms |
+| --- | --- | --- | --- | --- |
+| `File.Copy` to the share | 373 | 768 | 145 | 24 |
+| `File.Copy` from the share | 675 | 1737 | 553 | 228 |
+| Stream, 80 KB writes | 368 | 857 | 145 | 23 |
+| Stream, 80 KB reads | 423 | 1014 | 155 | 24 |
+| Stream, 16 MiB writes | 776 | 1870 | 714 | 412 |
+| Stream, 16 MiB reads | 764 | 2046 | 707 | 394 |
+| `smbclient` upload, download | 392, 579 | 1106, 1287 | | |
+| 4 KB files written one by one, 32 at once, per second | 2233, 1836 | 2339, 1799 | | |
+| 4 KB files read one by one, 32 at once, per second | 2582, 7435 | 2971, 7701 | 218, 5272 | 25, 778 |
 
-1000 small files, one after another: 0.5 s to write, 0.4 s to read. Signing and sending run one request at a time on each connection, which is the likely limit for uploads.
+- Signed transfers stop near 800 MB/s because one Samba process signs for the whole connection.
+- A stream sends or reads 256 KiB at a time and waits for each answer, unless the caller's buffer is larger. Uploads by `File.Copy` go through the same path. Only calls with more than 1 MiB run several requests at once. That is why delay hurts them so much.
+- Creating many small files is limited by the Samba process, not by the client.
+
+Memory, as resident set size:
+
+| Case | MiB |
+| --- | --- |
+| Empty .NET app | 26 |
+| After sign-in and the first share access | 51 |
+| Added by one copy or stream, any file size | 5 to 30 |
+| Added by 64 uploads with `File.Copy` at once | 52 |
+| Added by 64 downloads at once, reading 64 KiB at a time | 46 |
+| Added by 16, 64, 128 downloads at once with `CopyToAsync` | 150, 574, 1126 |
+
+- `CopyToAsync` and `File.Copy` from a share hold about 9 MiB each: two 4 MiB buffers, plus requests. In a container with 128 MB, 8 at once worked and 16 ended with "Out of memory".
+- A 1 MiB transfer with its header does not fit a 1 MiB pooled buffer, so it takes one of 2 MiB.
+- Smaller fixed buffers were tried: 2 x 1 MiB needed 150 MiB for 64 downloads, but copied at 81 to 85 MB/s with a 10 ms round trip instead of 228.
+
+Inside the Windows Server guest, signed, 256 MB files: 80 KB writes 462, 80 KB reads 539, 16 MiB writes 859, 16 MiB reads 902. Windows' own client reached 1860 to 3495 there, but client and server were the same machine and it caches in the kernel, so this does not predict a network. Files of 1 GB measured only the guest's slow disk.
