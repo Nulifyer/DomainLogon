@@ -11,6 +11,16 @@ if [ ! -f /etc/samba/smb.conf ]; then
     --option="acl_xattr:security_acl_name = user.NTACL" --option="dns forwarder = none"
   cp /var/lib/samba/private/krb5.conf /etc/krb5.conf
 
+  # A DFS namespace. Samba stores a link as a symbolic link with the target servers in order of preference.
+  mkdir -p /srv/dfs/folder
+  chmod 777 /srv/dfs /srv/dfs/folder
+  printf '[dfs]\n  path = /srv/dfs\n  read only = no\n  msdfs root = yes\n' >> /etc/samba/smb.conf
+  ln -s 'msdfs:files1.corp.test\data' /srv/dfs/data
+  ln -s 'msdfs:files1\secure' /srv/dfs/folder/secure
+  ln -s 'msdfs:gone.corp.test\data,files1.corp.test\data' /srv/dfs/replicated
+  ln -s 'msdfs:gone.corp.test\data' /srv/dfs/broken
+  ln -s 'msdfs:dc1.corp.test\dfs\loop' /srv/dfs/loop
+
   samba-tool user create appuser 'App!Passw0rd'
   samba-tool user create sqlsvc 'Sql!Passw0rd'
   samba-tool user create disabled 'App!Passw0rd'

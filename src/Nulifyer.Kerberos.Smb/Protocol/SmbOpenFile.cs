@@ -17,11 +17,12 @@ internal sealed class SmbOpenFile : IAsyncDisposable
     private readonly string path;
     private int isClosed;
 
-    private SmbOpenFile(SmbConnection connection, SmbTree tree, string path, byte[] id, SmbEntry entry)
+    private SmbOpenFile(SmbConnection connection, SmbTree tree, SmbLocation location, string path, byte[] id, SmbEntry entry)
     {
         this.connection = connection;
         this.tree = tree;
         this.path = path;
+        Location = location;
         this.id = id;
         Entry = entry;
         connection.TrackOpenFile(1);
@@ -33,12 +34,18 @@ internal sealed class SmbOpenFile : IAsyncDisposable
     /// <summary>What the file was like when it was opened.</summary>
     public SmbEntry Entry { get; }
 
+    /// <summary>Where the file really is, which differs from the path it was opened with when DFS is in use.</summary>
+    public SmbLocation Location { get; }
+
+    public SmbTree Tree => tree;
+
     public SmbConnection Connection => connection;
 
     public static async Task<SmbOpenFile> OpenAsync(
         SmbConnection connection,
         SmbTree tree,
         SmbLocation location,
+        SmbLocation requested,
         SmbAccess access,
         FileShare share,
         SmbDisposition disposition,
@@ -63,18 +70,18 @@ internal sealed class SmbOpenFile : IAsyncDisposable
             name.CopyTo(body[56..]);
             return request;
         }, 1, tree, late => _ = Read(late).DisposeAsync().AsTask(), cancellationToken).ConfigureAwait(false);
-        SmbError.ThrowIfFailed(response.Status, location.ToString());
+        SmbError.ThrowIfFailed(response.Status, requested.ToString());
         return Read(response);
 
         SmbOpenFile Read(SmbResponse created)
         {
             var body = created.FixedBody(80);
             var entry = SmbEntry.Read(
-                location.Path[(location.Path.LastIndexOf('\\') + 1)..],
+                requested.Path[(requested.Path.LastIndexOf('\\') + 1)..],
                 body[8..],
                 BinaryPrimitives.ReadUInt32LittleEndian(body[56..]),
                 BinaryPrimitives.ReadInt64LittleEndian(body[48..]));
-            return new(connection, tree, location.ToString(), body.Slice(64, 16).ToArray(), entry);
+            return new(connection, tree, location, requested.ToString(), body.Slice(64, 16).ToArray(), entry);
         }
     }
 
@@ -262,6 +269,9 @@ internal sealed class SmbOpenFile : IAsyncDisposable
         }
     }
 
+    // IO_REPARSE_TAG_DFS
+    private const uint DfsLinkTag = 0x8000000A;
+
     internal static List<SmbEntry> ReadEntries(ReadOnlySpan<byte> data)
     {
         var entries = new List<SmbEntry>();
@@ -282,7 +292,10 @@ internal sealed class SmbOpenFile : IAsyncDisposable
 
             if (name is not ("." or ".."))
             {
-                entries.Add(SmbEntry.Read(name, data[8..], BinaryPrimitives.ReadUInt32LittleEndian(data[56..]), BinaryPrimitives.ReadInt64LittleEndian(data[40..])));
+                var entry = SmbEntry.Read(name, data[8..], BinaryPrimitives.ReadUInt32LittleEndian(data[56..]), BinaryPrimitives.ReadInt64LittleEndian(data[40..]));
+                // For a link, the field for the size of extended attributes has the kind of link instead.
+                var isDfsLink = entry.Attributes.HasFlag(FileAttributes.ReparsePoint) && BinaryPrimitives.ReadUInt32LittleEndian(data[64..]) == DfsLinkTag;
+                entries.Add(entry with { IsDfsLink = isDfsLink });
             }
 
             var next = BinaryPrimitives.ReadInt32LittleEndian(data);

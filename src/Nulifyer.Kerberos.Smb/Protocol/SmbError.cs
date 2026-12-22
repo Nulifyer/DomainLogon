@@ -37,6 +37,7 @@ internal static class SmbError
         NtStatus.NotSameDevice => Io(17, $"The source and destination are not on the same share. : '{path}'"),
         NtStatus.DirectoryNotEmpty => Io(145, $"The directory is not empty. : '{path}'"),
         NtStatus.NotADirectory => Io(267, $"The directory name is invalid. : '{path}'"),
+        NtStatus.PathNotCovered => new SmbPathNotCoveredException(path),
         // FACILITY_NT_BIT, as Windows does for a status that has no Win32 code.
         _ => new IOException($"The file server returned {status} (0x{(uint)status:X8}). : '{path}'") { HResult = (int)((uint)status | 0x10000000) }
     };
@@ -44,3 +45,6 @@ internal static class SmbError
     // HRESULT_FROM_WIN32
     private static IOException Io(int win32, string message) => new(message, unchecked((int)0x80070000) | win32);
 }
+
+/// <summary>The path leads through a DFS link, so another share has it.</summary>
+internal sealed class SmbPathNotCoveredException(string path) : IOException($"The DFS link in '{path}' could not be followed.");

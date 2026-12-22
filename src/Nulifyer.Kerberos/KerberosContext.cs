@@ -147,6 +147,22 @@ public sealed class KerberosContext : IDisposable
         }
     }
 
+    /// <summary>The domain of the signed-in account, in upper case.</summary>
+    internal async Task<string> GetRealmAsync(CancellationToken cancellationToken) =>
+        (await GetSessionAsync(replace: null, cancellationToken).ConfigureAwait(false)).Material.Realm;
+
+    /// <summary>Returns the domain's controllers in the order to try them, or none when the name is not a domain.</summary>
+    internal async Task<IReadOnlyList<string>> FindControllersAsync(string domain, CancellationToken cancellationToken)
+    {
+        if (options.DomainControllers.Count > 0 && string.Equals(domain, await GetRealmAsync(cancellationToken).ConfigureAwait(false), StringComparison.OrdinalIgnoreCase))
+        {
+            return [.. options.DomainControllers.Select(c => c.Split(':')[0])];
+        }
+
+        var records = await Blocking.WaitFor(DnsQuery.QuerySrv($"_ldap._tcp.dc._msdcs.{domain}"), cancellationToken).ConfigureAwait(false);
+        return [.. records.Where(r => r.Type == DnsRecordType.SRV).OrderBy(r => r.Priority).Select(r => r.Target.TrimEnd('.'))];
+    }
+
     /// <summary>For callers that cannot await, such as SqlClient's sign-in callback.</summary>
     internal KerberosTicket GetTicket(string service) => Blocking.Run(() => GetTicketAsync(service));
 

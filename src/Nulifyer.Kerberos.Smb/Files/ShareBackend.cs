@@ -67,7 +67,7 @@ internal sealed class ShareBackend(SmbClient client) : IFileBackend
     }
 
     public Task DeleteDirectoryAsync(string path, bool recursive, CancellationToken cancellationToken) =>
-        DeleteDirectoryAsync(SmbPath.Parse(path), recursive, cancellationToken);
+        DeleteDirectoryAsync(SmbPath.Parse(path), recursive, expected: null, cancellationToken);
 
     public async Task CreateDirectoryAsync(string path, CancellationToken cancellationToken)
     {
@@ -89,15 +89,15 @@ internal sealed class ShareBackend(SmbClient client) : IFileBackend
 
     public async Task<bool> TryMoveFileAsync(string source, string destination, bool overwrite, CancellationToken cancellationToken)
     {
-        if (!TryGetSameShare(source, destination, out var from, out var to))
+        if (!SmbPath.IsSharePath(destination))
         {
             return false;
         }
 
         try
         {
-            await using var file = await OpenForAsync(from, SmbAccess.Delete, SmbCreateOptions.NonDirectory | SmbCreateOptions.OpenReparsePoint, cancellationToken).ConfigureAwait(false);
-            await file.RenameAsync(to, overwrite, cancellationToken).ConfigureAwait(false);
+            await using var file = await OpenForAsync(SmbPath.Parse(source), SmbAccess.Delete, SmbCreateOptions.NonDirectory | SmbCreateOptions.OpenReparsePoint, cancellationToken).ConfigureAwait(false);
+            return await TryRenameAsync(file, SmbPath.Parse(destination), overwrite, cancellationToken).ConfigureAwait(false);
         }
         catch (UnauthorizedAccessException)
         {
@@ -109,19 +109,15 @@ internal sealed class ShareBackend(SmbClient client) : IFileBackend
 
             throw;
         }
-
-        return true;
     }
 
     public async Task MoveDirectoryAsync(string source, string destination, CancellationToken cancellationToken)
     {
-        if (!TryGetSameShare(source, destination, out var from, out var to))
+        await using var directory = await OpenDirectoryAsync(SmbPath.Parse(source), SmbAccess.Delete, SmbCreateOptions.OpenReparsePoint, cancellationToken).ConfigureAwait(false);
+        if (!await TryRenameAsync(directory, SmbPath.Parse(destination), overwrite: false, cancellationToken).ConfigureAwait(false))
         {
             throw SmbError.Create(NtStatus.NotSameDevice, destination);
         }
-
-        await using var directory = await OpenDirectoryAsync(from, SmbAccess.Delete, SmbCreateOptions.OpenReparsePoint, cancellationToken).ConfigureAwait(false);
-        await directory.RenameAsync(to, overwrite: false, cancellationToken).ConfigureAwait(false);
     }
 
     public async IAsyncEnumerable<(string Path, SmbEntry Entry)> EnumerateAsync(string path, string pattern, EnumerationOptions options, EntryKinds kinds, [EnumeratorCancellation] CancellationToken cancellationToken)
@@ -162,8 +158,9 @@ internal sealed class ShareBackend(SmbClient client) : IFileBackend
                         }
 
                         var fullPath = SmbPath.Combine(folder.Path, entry.Name);
-                        // A link can point to its own parent, so links are listed but not followed.
-                        if (entry.IsDirectory && options.RecurseSubdirectories && folder.Depth < options.MaxRecursionDepth && !entry.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                        // A link can point to its own parent, so links are listed but not followed. DFS links are what a namespace is made of.
+                        var isFollowed = entry.IsDfsLink || !entry.Attributes.HasFlag(FileAttributes.ReparsePoint);
+                        if (entry.IsDirectory && options.RecurseSubdirectories && folder.Depth < options.MaxRecursionDepth && isFollowed)
                         {
                             folders.Enqueue((fullPath, folder.Depth + 1));
                         }
@@ -203,11 +200,18 @@ internal sealed class ShareBackend(SmbClient client) : IFileBackend
         return name => FileSystemName.MatchesWin32Expression(translated, name, ignoreCase);
     }
 
-    private static bool TryGetSameShare(string source, string destination, out SmbLocation from, out SmbLocation to)
+    private async Task<bool> TryRenameAsync(SmbOpenFile file, SmbLocation destination, bool overwrite, CancellationToken cancellationToken)
     {
-        from = SmbPath.Parse(source);
-        to = SmbPath.IsSharePath(destination) ? SmbPath.Parse(destination) : default;
-        return string.Equals(from.Server, to.Server, StringComparison.OrdinalIgnoreCase) && string.Equals(from.Share, to.Share, StringComparison.OrdinalIgnoreCase);
+        // Without DFS, a path says itself which share it is on. With DFS, two paths of one namespace can be on different servers.
+        var mayUseDfs = file.Tree.IsDfs || !file.Location.IsSameShare(destination);
+        var target = mayUseDfs ? await client.ResolveAsync(destination, cancellationToken).ConfigureAwait(false) : destination;
+        if (!file.Location.IsSameShare(target))
+        {
+            return false;
+        }
+
+        await file.RenameAsync(target, overwrite, cancellationToken).ConfigureAwait(false);
+        return true;
     }
 
     private static SmbAccess ToAccess(FileStreamOptions options)
@@ -265,9 +269,14 @@ internal sealed class ShareBackend(SmbClient client) : IFileBackend
         }
     }
 
-    private async Task DeleteDirectoryAsync(SmbLocation location, bool recursive, CancellationToken cancellationToken)
+    private async Task DeleteDirectoryAsync(SmbLocation location, bool recursive, SmbLocation? expected, CancellationToken cancellationToken)
     {
         await using var directory = await OpenDirectoryAsync(location, SmbAccess.Delete | SmbAccess.ReadData | SmbAccess.ReadAttributes, SmbCreateOptions.OpenReparsePoint, cancellationToken).ConfigureAwait(false);
+
+        if (expected is not null && directory.Location != expected)
+        {
+            throw HoldsDfsLink(location);
+        }
 
         // A link to a folder is removed without touching the folder.
         if (recursive && !directory.Entry.Attributes.HasFlag(FileAttributes.ReparsePoint))
@@ -276,10 +285,15 @@ internal sealed class ShareBackend(SmbClient client) : IFileBackend
             {
                 foreach (var entry in entries)
                 {
-                    var child = location with { Path = location.Path.Length == 0 ? entry.Name : $@"{location.Path}\{entry.Name}" };
+                    var child = location.Append(entry.Name);
+                    if (entry.IsDfsLink)
+                    {
+                        throw HoldsDfsLink(child);
+                    }
+
                     if (entry.IsDirectory)
                     {
-                        await DeleteDirectoryAsync(child, recursive: true, cancellationToken).ConfigureAwait(false);
+                        await DeleteDirectoryAsync(child, recursive: true, directory.Location.Append(entry.Name), cancellationToken).ConfigureAwait(false);
                     }
                     else
                     {
@@ -291,4 +305,8 @@ internal sealed class ShareBackend(SmbClient client) : IFileBackend
 
         await directory.DeleteAsync(cancellationToken).ConfigureAwait(false);
     }
+
+    // Nobody who deletes a folder expects to empty the share behind a link in it.
+    private static IOException HoldsDfsLink(SmbLocation link) =>
+        new($"'{link}' is a DFS link. Remove it with the DFS tools before deleting the folder that holds it.");
 }

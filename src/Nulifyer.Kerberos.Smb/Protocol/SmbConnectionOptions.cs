@@ -1,3 +1,5 @@
+using System.Net;
+
 namespace Nulifyer.Kerberos.Smb.Protocol;
 
 /// <summary>What the client offers a server. The tests narrow it to reach every variant.</summary>
@@ -10,7 +12,8 @@ internal sealed record SmbConnectionOptions
     // In order of preference. GCM comes first because it is several times faster.
     public IReadOnlyList<SmbCipher> Ciphers { get; init; } = [SmbCipher.Aes128Gcm, SmbCipher.Aes256Gcm, SmbCipher.Aes128Ccm, SmbCipher.Aes256Ccm];
 
-    public int Port { get; init; } = 445;
+    /// <summary>Connects here instead of asking DNS for the server. The tests put a relay in between with it.</summary>
+    public IPEndPoint? Relay { get; init; }
 
     public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(15);
 

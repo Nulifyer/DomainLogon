@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
@@ -15,6 +16,7 @@ internal sealed class SmbConnection : IAsyncDisposable
 {
     // Larger than any response the client asks for, which is 8 MiB plus headers.
     private const int MaxPacket = 16 * 1024 * 1024;
+    private const int Port = 445;
     private const int CreditTarget = 512;
     private static readonly byte[] NoFile = [.. Enumerable.Repeat((byte)0xFF, 16)];
 
@@ -75,7 +77,7 @@ internal sealed class SmbConnection : IAsyncDisposable
 
     public static async Task<SmbConnection> OpenAsync(string server, KerberosContext context, SmbConnectionOptions options, CancellationToken cancellationToken)
     {
-        var socket = await ConnectAsync(server, options, cancellationToken).ConfigureAwait(false);
+        var socket = await ConnectAsync(server, context, options, cancellationToken).ConfigureAwait(false);
         var connection = new SmbConnection(server, context, options, socket);
         try
         {
@@ -206,7 +208,7 @@ internal sealed class SmbConnection : IAsyncDisposable
         }
     }
 
-    private static async Task<Socket> ConnectAsync(string server, SmbConnectionOptions options, CancellationToken cancellationToken)
+    private static async Task<Socket> ConnectAsync(string server, KerberosContext context, SmbConnectionOptions options, CancellationToken cancellationToken)
     {
         var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
         try
@@ -220,7 +222,8 @@ internal sealed class SmbConnection : IAsyncDisposable
 
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             deadline.CancelAfter(options.ConnectTimeout);
-            await Blocking.WaitFor(ConnectSocketAsync(socket, server, options.Port, deadline.Token)).ConfigureAwait(false);
+            var addresses = options.Relay is { } relay ? [relay.Address] : await FindAddressesAsync(server, context, deadline.Token).ConfigureAwait(false);
+            await Blocking.WaitFor(ConnectSocketAsync(socket, addresses, options.Relay?.Port ?? Port, deadline.Token)).ConfigureAwait(false);
             return socket;
         }
         catch (Exception e) when (e is SocketException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
@@ -228,7 +231,7 @@ internal sealed class SmbConnection : IAsyncDisposable
             socket.Dispose();
             var reason = e is SocketException ? e.Message : $"It did not answer within {options.ConnectTimeout.TotalSeconds:0} seconds.";
             // ERROR_BAD_NETPATH, which Windows reports for a server that cannot be reached.
-            throw new IOException($"Could not connect to the file server '{server}' on port {options.Port}. {reason}", e) { HResult = unchecked((int)0x80070035) };
+            throw new IOException($"Could not connect to the file server '{server}' on port {Port}. {reason}", e) { HResult = unchecked((int)0x80070035) };
         }
         catch
         {
@@ -237,9 +240,32 @@ internal sealed class SmbConnection : IAsyncDisposable
         }
     }
 
-    private static async Task<bool> ConnectSocketAsync(Socket socket, string server, int port, CancellationToken cancellationToken)
+    private static async Task<IPAddress[]> FindAddressesAsync(string server, KerberosContext context, CancellationToken cancellationToken)
     {
-        await socket.ConnectAsync(server, port, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await Blocking.WaitFor(Dns.GetHostAddressesAsync(server, cancellationToken)).ConfigureAwait(false);
+        }
+        catch (SocketException) when (!server.Contains('.'))
+        {
+            // Windows adds the domain to a short name such as \\FS01, which DFS links often contain. A container knows no domain to add.
+            string realm;
+            try
+            {
+                realm = await context.GetRealmAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (KerberosException e)
+            {
+                throw new IOException($@"Could not sign in to \\{server}. {e.Message}", e);
+            }
+
+            return await Blocking.WaitFor(Dns.GetHostAddressesAsync($"{server}.{realm.ToLowerInvariant()}", cancellationToken)).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task<bool> ConnectSocketAsync(Socket socket, IPAddress[] addresses, int port, CancellationToken cancellationToken)
+    {
+        await socket.ConnectAsync(addresses, port, cancellationToken).ConfigureAwait(false);
         return true;
     }
 
