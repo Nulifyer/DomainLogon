@@ -21,7 +21,7 @@ Observed 2026-12-22 with `lab/`: Samba 4.22 AD, SQL Server 2022 CU28 and 2025 CU
 | 40 concurrent opens through one provider used 10 pooled connections. | Probe |
 | SqlClient's pool key includes the provider by reference. A new provider for each connection would give each its own pool. | `ConnectionPoolKey.cs` |
 | SqlClient writes per-connection state into the shared provider, so a provider must not serve different servers. | `SspiContextProvider.cs`; race not reproduced |
-| The provider call is synchronous and receives no TLS channel binding, so a server that requires Extended Protection would probably refuse it. | Source; not tested |
+| The provider call is synchronous and receives no TLS channel binding, so a server that requires Extended Protection refuses it. | Source, and see [Windows](#windows) |
 | Kerberos.NET ships no SRV lookup for Linux. A small C# resolver was enough. | Source and probe |
 | SMBLibrary's file API is synchronous, and its client has no session-expiry handling. | Source |
 | SqlClient 8.0.0 pulls `Microsoft.Bcl.Cryptography` 10.0.15, flagged by GHSA-jhxf-6qff-p2jg. 10.0.16 is published. | Restore warning |
@@ -50,6 +50,20 @@ Observed 2026-12-22 with `lab/`: Samba 4.22 AD, SQL Server 2022 CU28 and 2025 CU
 | SQL Server resolves the bare domain name `CORP` as a host, and needs PTR records that return full names. | `lab/dc/entry.sh` |
 | Podman's own DNS answers reverse lookups with container names. | `resolv.conf` mounts in `lab/compose.yaml` |
 
+## Windows
+
+Observed 2026-12-22 with `lab/windows/`: Windows Server 2025 as domain controller and file server, SQL Server 2025 Express.
+
+| Finding | Where it is handled |
+| --- | --- |
+| Windows answers `KDC_ERR_C_PRINCIPAL_UNKNOWN` for the name `appuser@CORP.TEST` with type `NT_PRINCIPAL`. Samba accepts it. | `KerberosCredential.FromPassword` |
+| The domain controller closes an idle Kerberos connection after 40.5 s. Kerberos.NET's pool reused it, waited 10 s and threw `TaskCanceledException`. | `KdcTransport` |
+| SQL Server Extended Protection "Required": passed-in accounts are refused from Linux and from Windows ("Channel Bindings from this client are missing"), with or without forced encryption. SqlClient's own sign-in with the Windows process identity passes. "Allowed": both pass. | README |
+| Without a joined computer, the logon for local files fails with error 1326. | `WindowsLogon` |
+| A second name added with `netdom computername /add` gets its service principal names, so shares open under it. | `lab/windows/services.ps1` |
+| Making a DFS root of the domain fails with "invalid parameter" until the server restarts after getting a second name. | `lab/windows/dfs.ps1` |
+| Alpine takes "no such name" for the IPv6 lookup as final, even when IPv4 has an address. | `lab/windows/tunnel/dnsmasq.conf` |
+
 ## Older .NET versions
 
 Checked 2026-12-22 by compiling the code for each target.
@@ -66,7 +80,7 @@ Samba 4.22.11 in the lab signs with AES-CMAC only. It refuses AES-GMAC because t
 
 - A listing marks a DFS link with reparse tag 0x8000000A in the field for the extended attribute size.
 - Opening a link itself as a directory with the "open reparse point" option gives `STATUS_NOT_A_DIRECTORY`, not `STATUS_PATH_NOT_COVERED`.
-- The domain controller answers `\\corp.test\sysvol` for both the DNS name and the short name. Domain-based namespaces on file servers, which only Windows domains have, were not tested.
+- The domain controller answers `\\corp.test\sysvol` for both the DNS name and the short name. Domain-based namespaces on file servers exist only in Windows domains, and work: see `lab/windows/dfs.ps1`.
 
 ## Throughput
 

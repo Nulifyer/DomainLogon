@@ -1,0 +1,6 @@
+PermitRootLogin prohibit-password
+PasswordAuthentication no
+AllowTcpForwarding remote
+GatewayPorts yes
+ClientAliveInterval 10
+ClientAliveCountMax 3

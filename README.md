@@ -33,6 +33,8 @@ await using var connection = await sql.OpenAsync();
 
 SqlClient needs ICU, so use an Alpine image that ends in `-extra`: `mcr.microsoft.com/dotnet/runtime:10.0-alpine-extra` or `mcr.microsoft.com/dotnet/aspnet:10.0-alpine-extra`.
 
+A SQL Server whose "Extended Protection" is set to "Required" refuses an account that you pass in, with "The login is from an untrusted domain". SqlClient does not give this package what it needs to pass that check. "Allowed" and "Off", the default, work. On Windows, the process identity works with all three.
+
 ## File shares
 
 `DomainFileSystem` takes the context and has the methods you know from `File` and `Directory`:

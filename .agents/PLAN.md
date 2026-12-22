@@ -21,8 +21,8 @@ Request source: user request of 2026-12-22. Confirmed there:
 - [x] Both work with a password, a keytab and the process identity.
 - [x] SQL and SMB keep working, with no caller action, for longer than one ticket lifetime.
 - [x] One contract test suite passes against `System.IO` on a local folder and against `DomainFile` on a share, including exception types and `HResult`.
-- [ ] On a domain-joined Windows computer, local files are opened as the context's account.
-- [ ] The packages pass the same scenarios on Windows against a real Active Directory domain.
+- [x] On a domain-joined Windows computer, local files are opened as the context's account.
+- [x] The packages pass the same scenarios on Windows against a real Active Directory domain.
 
 ## Scope
 In: ticket acquisition, domain controller discovery, the SMB client with DFS paths, the SQL connection factory, the lab.
@@ -37,9 +37,9 @@ Out: NTLM, SMB1, Kerberos server side, a new TDS (SQL protocol) client, `FileSys
 [reference/design.md](reference/design.md) holds the agreed design.
 
 ## Phases
-Phases 0 to 4 are done: feasibility, core and SQL, the SMB client, the `System.IO` API, and DFS with recovery from restarts.
+Phases 0 to 5 are done: feasibility, core and SQL, the SMB client, the `System.IO` API, DFS with recovery from restarts, and the check against and on Windows Server.
 
-5. Windows and real AD check, then 1.0. Closes when the lab scenarios pass on a Windows Server domain, with the packages running on Windows and on Linux.
+6. Release 1.0. Starts when the user asks for it.
 
 ## Open planning questions
 - None.

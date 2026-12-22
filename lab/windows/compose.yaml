@@ -1,0 +1,46 @@
+# The tests of lab/compose.yaml against a Windows Server guest instead of Samba. See lab/windows/README.md.
+name: domainpass-windows
+
+networks:
+  corp:
+    ipam:
+      config:
+        - subnet: 10.89.77.0/24
+
+volumes:
+  keytabs:
+
+services:
+  tunnel:
+    build: ./tunnel
+    networks:
+      corp:
+        ipv4_address: 10.89.77.10
+    ports:
+      - "127.0.0.1:${TUNNEL_PORT:-29705}:22"
+      - "127.0.0.1:${ADMIN_PORT:-29706}:2222"
+    volumes:
+      - ${KEYS:?folder with tunnel_key.pub}:/keys:ro
+      - keytabs:/keytabs
+
+  # docker compose run --rm --build tests
+  tests: &tests
+    profiles: [tests]
+    build: &tests-build
+      context: ../..
+      dockerfile: lab/tests/Dockerfile
+      target: extra
+    command: ["-noColor"]
+    environment:
+      KERBEROS_LAB_SERVER: windows
+    networks: [corp]
+    volumes: &tests-volumes
+      - ../resolv.conf:/etc/resolv.conf:ro
+      - keytabs:/keytabs:ro
+
+  tests-plain:
+    <<: *tests
+    build:
+      <<: *tests-build
+      target: plain
+    command: ["-noColor", "-trait-", "Needs=ICU", "-trait-", "Speed=Slow"]

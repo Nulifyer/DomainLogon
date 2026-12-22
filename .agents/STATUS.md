@@ -1,8 +1,8 @@
 # Status
 
 ## Project state
-Phase: 5, Windows check
-All three packages are built and pass the lab on Alpine images against Samba and SQL Server on Linux. Nothing has run against Windows, or on Windows, including the code that opens local files as the account there. Nothing is pushed or published.
+Phase: 6, release
+All three packages are built and pass their tests on Alpine and on Windows, against Samba with SQL Server on Linux, and against Windows Server 2025 with SQL Server on Windows. Nothing is pushed or published.
 
 ## Current batch
 - None.
@@ -11,15 +11,18 @@ All three packages are built and pass the lab on Alpine images against Samba and
 - None.
 
 ## Next action
-Get the user's agreement on where the Windows check runs: a Windows Server virtual machine, or their own domain. Ask before creating one.
+The user decides whether and when to release 1.0, and adds the licence and credits they want.
 
 ## Blockers
-- Phase 5 needs a Windows Server domain.
+- None.
 
 ## Verification
-All on 2026-12-22:
-- Complete suite on `runtime:10.0-alpine-extra` with SQL Server 2022: 248 tests, 0 failed, 5 skipped (1 for the plain image, 4 for Windows). Before the rename it also passed with SQL Server 2025.
-- Quick tests on plain `runtime:10.0-alpine`: 234 tests, 0 failed, 4 skipped for Windows.
-- `lab/samples/check.sh`: both sample apps passed, twice on one lab.
-- By hand: an app that read a file through a DFS link every 100 ms had 4 failed reads during a file server restart, and none during a domain controller restart.
-- By hand: process identity from a keytab and from a ticket cache, for a share and for SQL Server.
+All on 2026-12-22, with the slow ticket-expiry tests unless noted. Skipped tests are for another image or system.
+- Alpine against Windows Server 2025: 253 tests, 1 failed, 5 skipped. The failure was a fault in the new test of a silent controller, since fixed; it passed in every later run.
+- On Windows Server 2025 itself: 253 tests, 0 failed, 5 skipped.
+- Alpine against Samba and SQL Server 2022: 253 tests, 0 failed, 7 skipped.
+- Plain `runtime:10.0-alpine`, without slow tests: 239 tests, 0 failed, against Windows and against Samba.
+- `lab/samples/check.sh`: both sample apps passed.
+- By hand: on Windows, the process identity and a passed-in account, each for a share, a DFS path, a local file and SQL Server.
+- By hand: sign-in failed with `NoDomainController` while the only controller was down, and worked again within 5 seconds of its start.
+- By hand, before the Windows check: an app that read a file through a DFS link every 100 ms had 4 failed reads during a file server restart; process identity from a keytab and from a ticket cache on Linux.
