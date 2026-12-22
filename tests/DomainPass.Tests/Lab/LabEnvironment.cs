@@ -17,6 +17,9 @@ internal static class LabEnvironment
 
     public static bool IsPresent => Environment.GetEnvironmentVariable("KERBEROS_LAB") == "1";
 
+    /// <summary>True for the lab in <c>lab/windows</c>, which has a real Windows domain.</summary>
+    public static bool IsWindowsServer => Environment.GetEnvironmentVariable("KERBEROS_LAB_SERVER") == "windows";
+
     public static KerberosContext SignIn(KerberosOptions? options = null) =>
         new(KerberosCredential.FromPassword(Domain, Username, Password), options);
 }

@@ -535,14 +535,14 @@ public sealed class ShareContractTests
         await using (var source = File.OpenRead(folder["a.txt"]))
         await using (var target = File.Create(folder["b.txt"]))
         {
-            source.Position = 7;
+            source.Position = $"line 0{Environment.NewLine}".Length;
             await source.CopyToAsync(target, Cancellation);
             Assert.Equal(source.Length, source.Position);
         }
 
         using var reader = File.OpenText(folder["b.txt"]);
         Assert.Equal("line 1", await reader.ReadLineAsync(Cancellation));
-        Assert.Equal(new FileInfo(folder["a.txt"]).Length - 7, new FileInfo(folder["b.txt"]).Length);
+        Assert.Equal(new FileInfo(folder["a.txt"]).Length - $"line 0{Environment.NewLine}".Length, new FileInfo(folder["b.txt"]).Length);
     }
 
     [LabFact]

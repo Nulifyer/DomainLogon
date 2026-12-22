@@ -1,6 +1,7 @@
 using System.Runtime.Versioning;
 using Kerberos.NET.Credentials;
 using Kerberos.NET.Crypto;
+using Kerberos.NET.Entities;
 using Microsoft.Win32.SafeHandles;
 
 namespace DomainPass;
@@ -129,7 +130,8 @@ public abstract class KerberosCredential
     private sealed class Password(string realm, string username, string password) : KerberosCredential
     {
         internal override SignInMaterial Load() =>
-            new(realm, $"{username}@{realm}", new KerberosPasswordCredential(username, password, realm) { PrincipalNameType = SignInMaterial.NameType(username) });
+            // Kerberos.NET sends the name together with the domain. Only the enterprise type may contain an @: Windows refuses others, Samba does not.
+            new(realm, $"{username}@{realm}", new KerberosPasswordCredential(username, password, realm) { PrincipalNameType = PrincipalNameType.NT_ENTERPRISE });
 
         [SupportedOSPlatform("windows")]
         internal override SafeAccessTokenHandle SignInToWindows() =>

@@ -1,3 +1,5 @@
+using System.Security.AccessControl;
+using System.Security.Principal;
 using DomainPass.Files;
 using DomainPass.Tests.Lab;
 
@@ -16,6 +18,14 @@ public sealed class ContractFolder : IDisposable
         Separator = separator;
         this.isLocal = isLocal;
         scope = context.Use();
+        if (isLocal && OperatingSystem.IsWindows())
+        {
+            // There, the folder is used as the account, which has no access to the temporary folder of the process.
+            var security = new DirectorySecurity();
+            security.AddAccessRule(new(new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null), FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            security.CreateDirectory(Path);
+        }
+
         DomainDirectory.CreateDirectory(Path);
     }
 

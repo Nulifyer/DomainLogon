@@ -118,6 +118,7 @@ public sealed class ShareTests
     [LabFact]
     public void Without_an_account_the_error_says_how_to_set_one()
     {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows signs in as the account that runs the tests.");
         var error = Assert.Throws<IOException>(() => DomainFile.ReadAllText(DataShare + @"\hello.txt"));
 
         Assert.Contains("KRB5_CLIENT_KTNAME", error.Message);

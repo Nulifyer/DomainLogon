@@ -45,9 +45,6 @@ public sealed class KerberosContext : IDisposable
         {
             DnsQuery.RegisterImplementation(SrvResolver.Default);
         }
-
-        // Kerberos.NET fails, rather than waits, above this many connections to one controller. Its default is 10.
-        TcpKerberosTransport.MaxPoolSize = Math.Max(TcpKerberosTransport.MaxPoolSize, 100);
     }
 
     /// <summary>Creates a context. It does no network work until a ticket is needed, or <see cref="SignInAsync"/> is called.</summary>
@@ -354,7 +351,11 @@ public sealed class KerberosContext : IDisposable
 
         defaults.DnsLookupKdc = options.DomainControllers.Count == 0;
         // The default of 30 attempts, at 2 seconds each, would hold a caller for a minute.
-        return new KerberosClient(config, options.LoggerFactory) { MaximumRetries = 5 };
+        return new KerberosClient(config, options.LoggerFactory, new KdcTransport(options.LoggerFactory))
+        {
+            MaximumRetries = 5,
+            ReceiveTimeout = TimeSpan.FromSeconds(5),
+        };
     }
 
     /// <summary>Returns the first listed controller that answers. Kerberos.NET would pick at random and can pick a dead one repeatedly.</summary>

@@ -8,10 +8,6 @@ namespace DomainPass;
 /// <summary>What one sign-in uses: either a credential to send to the domain controller, or a sign-in that another tool already made.</summary>
 internal sealed record SignInMaterial(string Realm, string Account, global::Kerberos.NET.Credentials.KerberosCredential? Credential, TicketCacheEntry? CachedSignIn = null)
 {
-    // A name with an @ is a sign-in name (UPN) whose suffix is not the domain. Only the enterprise type lets the domain look it up.
-    internal static PrincipalNameType NameType(string username) =>
-        username.Contains('@') ? PrincipalNameType.NT_ENTERPRISE : PrincipalNameType.NT_PRINCIPAL;
-
     internal static SignInMaterial FromTicketCache(string path, byte[] bytes)
     {
         Krb5TicketCache cache;

@@ -16,7 +16,6 @@ public sealed class LocalFileTests : IDisposable
         await File.WriteAllTextAsync(file, "a", TestContext.Current.CancellationToken);
         var context = new KerberosContext(KerberosCredential.FromPassword("corp.example", "svc-app", "secret"));
         var files = new DomainFileSystem(context);
-        var listing = files.Directory.EnumerateFiles(folder);
         context.Dispose();
 
         Action[] operations =
@@ -32,14 +31,27 @@ public sealed class LocalFileTests : IDisposable
             () => files.Directory.CreateDirectory(Path.Combine(folder, "sub")),
             () => files.Directory.Move(folder, folder + "2"),
             () => files.Directory.Delete(folder, recursive: true),
-            () => files.Directory.GetFiles(folder),
-            () => _ = listing.Count()
+            () => files.Directory.GetFiles(folder)
         ];
 
         Assert.All(operations, operation => Assert.Throws<ObjectDisposedException>(operation));
         await Assert.ThrowsAsync<ObjectDisposedException>(() => files.File.CopyAsync(file, file + "2", cancellationToken: TestContext.Current.CancellationToken));
         Assert.Equal([file], Directory.GetFileSystemEntries(folder));
         Assert.Equal("a", await File.ReadAllTextAsync(file, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public void A_listing_that_was_started_goes_through_the_account_at_every_step()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Starting it needs a domain there. WindowsAccountTests searches subfolders instead.");
+        File.WriteAllText(Path.Combine(folder, "a.txt"), "a");
+        File.WriteAllText(Path.Combine(folder, "b.txt"), "b");
+        var context = new KerberosContext(KerberosCredential.FromPassword("corp.example", "svc-app", "secret"));
+        var listing = new DomainFileSystem(context).Directory.EnumerateFiles(folder);
+
+        context.Dispose();
+
+        Assert.Throws<ObjectDisposedException>(() => _ = listing.Count());
     }
 
     [Fact]

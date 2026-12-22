@@ -118,6 +118,22 @@ public sealed class DfsTests : IDisposable
         Assert.True(shares.Directory.Exists($@"\\{domain}\sysvol\corp.test\Policies"));
     }
 
+    [LabTheory]
+    [InlineData("corp.test")]
+    [InlineData("CORP")]
+    public void A_namespace_of_the_domain_leads_to_its_shares(string domain)
+    {
+        Assert.SkipUnless(LabEnvironment.IsWindowsServer, "Samba cannot host a namespace of the domain.");
+        var folder = $@"\\{domain}\public\data\{name}";
+
+        shares.Directory.CreateDirectory(folder);
+        shares.File.WriteAllText($@"{folder}\a.txt", "a");
+
+        Assert.Equal("a", shares.File.ReadAllText($@"{Target}\{name}\a.txt"));
+        Assert.Contains($@"\\{domain}\public\data", shares.Directory.GetDirectories($@"\\{domain}\public"));
+        Assert.Contains($@"{folder}\a.txt", shares.Directory.GetFiles($@"\\{domain}\public", "a.txt", SearchOption.AllDirectories));
+    }
+
     [LabFact]
     public void An_unknown_namespace_of_the_domain_is_reported()
     {
