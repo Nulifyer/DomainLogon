@@ -10,6 +10,7 @@
 
   <ItemGroup>
     <PackageReference Include="xunit.v3" Version="4.0.4" />
+    <ProjectReference Include="..\..\src\Nulifyer.Kerberos.Smb\Nulifyer.Kerberos.Smb.csproj" />
     <ProjectReference Include="..\..\src\Nulifyer.Kerberos.Sql\Nulifyer.Kerberos.Sql.csproj" />
   </ItemGroup>
 

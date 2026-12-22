@@ -1,0 +1,43 @@
+namespace Nulifyer.Kerberos.Smb.Protocol;
+
+/// <summary>The server status codes that change what this client does. Values come from MS-ERREF.</summary>
+internal enum NtStatus : uint
+{
+    Success = 0,
+    Pending = 0x00000103,
+    BufferOverflow = 0x80000005,
+    NoMoreFiles = 0x80000006,
+    InvalidParameter = 0xC000000D,
+    NoSuchFile = 0xC000000F,
+    InvalidDeviceRequest = 0xC0000010,
+    EndOfFile = 0xC0000011,
+    MoreProcessingRequired = 0xC0000016,
+    AccessDenied = 0xC0000022,
+    ObjectNameInvalid = 0xC0000033,
+    ObjectNameNotFound = 0xC0000034,
+    ObjectNameCollision = 0xC0000035,
+    ObjectPathNotFound = 0xC000003A,
+    ObjectPathSyntaxBad = 0xC000003B,
+    SharingViolation = 0xC0000043,
+    FileLockConflict = 0xC0000054,
+    DeletePending = 0xC0000056,
+    PrivilegeNotHeld = 0xC0000061,
+    LogonFailure = 0xC000006D,
+    DiskFull = 0xC000007F,
+    FileIsADirectory = 0xC00000BA,
+    NotSupported = 0xC00000BB,
+    NetworkNameDeleted = 0xC00000C9,
+    BadNetworkName = 0xC00000CC,
+    NotSameDevice = 0xC00000D4,
+    DirectoryNotEmpty = 0xC0000101,
+    NotADirectory = 0xC0000103,
+    NameTooLong = 0xC0000106,
+    Cancelled = 0xC0000120,
+    CannotDelete = 0xC0000121,
+    FileClosed = 0xC0000128,
+    UserSessionDeleted = 0xC0000203,
+    NotFound = 0xC0000225,
+    PathNotCovered = 0xC0000257,
+    FsDriverRequired = 0xC000019C,
+    NetworkSessionExpired = 0xC000035C
+}
