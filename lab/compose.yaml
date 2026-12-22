@@ -109,3 +109,31 @@ services:
       <<: *tests-build
       target: plain
     command: ["-noColor", "-trait-", "Needs=ICU", "-trait-", "Speed=Slow"]
+
+  # The sample apps. lab/samples/check.sh runs and checks both.
+  web:
+    profiles: [samples]
+    build: &samples-build
+      context: ..
+      dockerfile: lab/samples/Dockerfile
+      target: web
+    networks: [corp]
+    environment: &samples-environment
+      kerberos__password: App!Passw0rd
+      database__trust_server_certificate: "true"
+    volumes:
+      - ./resolv.conf:/etc/resolv.conf:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/orders"]
+      interval: 1s
+      retries: 30
+
+  job:
+    profiles: [samples]
+    build:
+      <<: *samples-build
+      target: job
+    networks: [corp]
+    environment: *samples-environment
+    volumes:
+      - ./resolv.conf:/etc/resolv.conf:ro
