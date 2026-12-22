@@ -64,4 +64,13 @@ docker compose run --rm --build tests-plain   # plain Alpine image, no SQL
 
 From Alpine, the SSH tunnel takes most of the time. Don't measure speed there.
 
-Stop the lab with `docker compose down -v`, and delete the virtual machine and the work folder.
+## Stop
+
+Shut the guest down from inside. It ignores the power button while nobody is signed in.
+
+```bash
+./guest.sh 'shutdown /s /t 3'
+docker compose down -v
+```
+
+To use it again, start the tunnel and the guest, then make the keytab again. The guest needs the keys but not the ISO. When you no longer need it, delete the virtual machine and the work folder.
