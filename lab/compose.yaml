@@ -1,7 +1,7 @@
 # Active Directory lab. Every password here is a throwaway test value.
 # Containers ask the AD server for DNS directly (resolv.conf mount): the container
 # engine's own DNS answers reverse lookups with container names, which breaks SPNs.
-name: nulifyer-kerberos-lab
+name: domainpass-lab
 
 networks:
   corp:

@@ -1,5 +1,5 @@
-#:project ../../src/Nulifyer.Kerberos.Smb/Nulifyer.Kerberos.Smb.csproj
-#:project ../../src/Nulifyer.Kerberos.Sql/Nulifyer.Kerberos.Sql.csproj
+#:project ../../src/DomainPass.Files/DomainPass.Files.csproj
+#:project ../../src/DomainPass.Sql/DomainPass.Sql.csproj
 #:package SqlLinqer@4.0.0-rc.8
 #:package Microsoft.Extensions.Configuration.Json@10.0.16
 #:package Microsoft.Extensions.Configuration.EnvironmentVariables@10.0.16
@@ -9,9 +9,9 @@
 using System.Globalization;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
-using Nulifyer.Kerberos;
-using Nulifyer.Kerberos.Smb;
-using Nulifyer.Kerberos.Sql;
+using DomainPass;
+using DomainPass.Files;
+using DomainPass.Sql;
 using SqlLinqer;
 using SqlLinqer.Connections;
 using SqlLinqer.Modeling;
@@ -45,9 +45,9 @@ var doneFolder = config["app_settings:done_folder"]!;
 
 using (kerberos.Use())
 {
-    foreach (var path in SmbDirectory.EnumerateFiles(importFolder, "*.csv"))
+    foreach (var path in DomainDirectory.EnumerateFiles(importFolder, "*.csv"))
     {
-        var orders = (await SmbFile.ReadAllLinesAsync(path))
+        var orders = (await DomainFile.ReadAllLinesAsync(path))
             .Select(line => line.Split(','))
             .Select(fields => new Order { Customer = fields[0], Total = decimal.Parse(fields[1], CultureInfo.InvariantCulture) })
             .ToList();
@@ -57,10 +57,10 @@ using (kerberos.Use())
         await using var transaction = await connection.BeginTransactionAsync();
         var response = await Order.BeginInsert(db).InsertAuto(orders).ExecuteAsync(transaction);
         response.GetResultOrThrow();
-        SmbFile.Move(path, SmbPath.Combine(doneFolder, SmbPath.GetFileName(path)));
+        DomainFile.Move(path, DomainPath.Combine(doneFolder, DomainPath.GetFileName(path)));
         await transaction.CommitAsync();
 
-        Console.WriteLine($"Imported {orders.Count} orders from {SmbPath.GetFileName(path)}");
+        Console.WriteLine($"Imported {orders.Count} orders from {DomainPath.GetFileName(path)}");
     }
 }
 

@@ -2,8 +2,8 @@
 
   <ItemGroup>
     <!-- In your own app, these two are PackageReferences. -->
-    <ProjectReference Include="..\..\src\Nulifyer.Kerberos.Smb\Nulifyer.Kerberos.Smb.csproj" />
-    <ProjectReference Include="..\..\src\Nulifyer.Kerberos.Sql\Nulifyer.Kerberos.Sql.csproj" />
+    <ProjectReference Include="..\..\src\DomainPass.Files\DomainPass.Files.csproj" />
+    <ProjectReference Include="..\..\src\DomainPass.Sql\DomainPass.Sql.csproj" />
     <PackageReference Include="SqlLinqer" Version="4.0.0-rc.8" />
     <PackageReference Include="SqlLinqer.Extensions.DependencyInjection" Version="4.0.0-rc.8" />
   </ItemGroup>

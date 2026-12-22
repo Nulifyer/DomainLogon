@@ -8,7 +8,7 @@
 
 ## Fast checks
 ```text
-dotnet run --project tests/Nulifyer.Kerberos.Tests -c Release     # lab tests skip themselves
+dotnet run --project tests/DomainPass.Tests -c Release     # lab tests skip themselves
 ```
 
 ## Full checks
@@ -27,7 +27,7 @@ docker compose down -v
 - Docker or rootless Podman with Compose, and the free subnet 10.89.77.0/24. Only rootless Podman has been tried.
 - Samba's KDC refuses tickets with under two minutes left, so expiry tests need at least 150 seconds.
 - Start from `down -v` before closing a phase. Files left on the shares have hidden a broken test before.
-- The host may have a newer .NET than 10. New members of `System.IO.File` then fail `SmbApiTests` until they are offered or listed as not offered.
+- The host may have a newer .NET than 10. New members of `System.IO.File` then fail `DomainFilesTests` until they are offered or listed as not offered.
 
 ## Known gaps
 - Windows Server, a Windows KDC, the packages on Windows, Azure Files and NAS devices.

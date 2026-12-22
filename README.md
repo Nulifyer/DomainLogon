@@ -1,12 +1,12 @@
-# Nulifyer.Kerberos
+# DomainPass
 
 Use an Active Directory account from .NET apps on Linux, including Alpine containers, without installing krb5 packages. The same code works on Windows.
 
 | Package | Use it for |
 | --- | --- |
-| `Nulifyer.Kerberos` | Signing in |
-| `Nulifyer.Kerberos.Sql` | SQL Server, through Microsoft.Data.SqlClient |
-| `Nulifyer.Kerberos.Smb` | Windows file shares, with the methods of `System.IO` |
+| `DomainPass` | Signing in |
+| `DomainPass.Sql` | SQL Server, through Microsoft.Data.SqlClient |
+| `DomainPass.Files` | Windows file shares, with the methods of `System.IO` |
 
 Two complete apps are in [samples](samples): an MVC web app with dependency injection, and a scheduled job in a single C# file.
 
@@ -35,10 +35,10 @@ SqlClient needs ICU, so use an Alpine image that ends in `-extra`: `mcr.microsof
 
 ## File shares
 
-`SmbFileSystem` takes the context and has the methods you know from `File` and `Directory`:
+`DomainFileSystem` takes the context and has the methods you know from `File` and `Directory`:
 
 ```csharp
-var shares = new SmbFileSystem(kerberos);
+var shares = new DomainFileSystem(kerberos);
 
 string text = await shares.File.ReadAllTextAsync(@"\\files1.corp.example\data\report.csv");
 foreach (var path in shares.Directory.EnumerateFiles(@"\\corp.example\public\in", "*.csv"))
@@ -47,17 +47,17 @@ foreach (var path in shares.Directory.EnumerateFiles(@"\\corp.example\public\in"
 }
 ```
 
-`SmbFile`, `SmbDirectory`, `SmbFileInfo` and `SmbDirectoryInfo` are the static way. They use the context of the surrounding block:
+`DomainFile`, `DomainDirectory`, `DomainFileInfo` and `DomainDirectoryInfo` are the static way. They use the context of the surrounding block:
 
 ```csharp
 using (kerberos.Use())
 {
-    SmbFile.Copy(@"\\files1.corp.example\data\report.csv", "/tmp/report.csv");
+    DomainFile.Copy(@"\\files1.corp.example\data\report.csv", "/tmp/report.csv");
 }
 ```
 
 - Local paths work too, so one piece of code can handle both.
-- Build share paths with `SmbPath`. On Linux, `Path` does not understand `\\server\share`.
+- Build share paths with `DomainPath`. On Linux, `Path` does not understand `\\server\share`.
 - DFS paths work, both `\\corp.example\public` and links to other servers.
 - Use the server's real name. An alias or an IP address works only if the domain has a service principal name (SPN) for it.
 - The server must support SMB 3.0 or later, which Windows Server has since 2012.

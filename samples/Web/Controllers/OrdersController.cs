@@ -1,9 +1,9 @@
 using Microsoft.AspNetCore.Mvc;
-using Nulifyer.Kerberos.Smb;
+using DomainPass.Files;
 using SqlLinqer;
 using SqlLinqer.Connections;
 
-public class OrdersController(BaseConnector db, SmbFileSystem shares, IConfiguration config) : Controller
+public class OrdersController(BaseConnector db, DomainFileSystem shares, IConfiguration config) : Controller
 {
     [HttpGet("/orders")]
     public async Task<IActionResult> Index(string? customer, CancellationToken cancellationToken)
@@ -37,7 +37,7 @@ public class OrdersController(BaseConnector db, SmbFileSystem shares, IConfigura
             .ExecuteAsync(cancellationToken: cancellationToken);
         var lines = response.GetResultOrThrow().Select(order => FormattableString.Invariant($"{order.Customer},{order.Total}"));
 
-        var path = SmbPath.Combine(config.GetValue<string>("app_settings:export_folder")!, "orders.csv");
+        var path = DomainPath.Combine(config.GetValue<string>("app_settings:export_folder")!, "orders.csv");
         await shares.File.WriteAllTextAsync(path, string.Join("\n", lines));
         return Ok();
     }

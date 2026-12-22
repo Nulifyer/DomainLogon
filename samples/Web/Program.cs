@@ -1,7 +1,7 @@
 using Microsoft.Data.SqlClient;
-using Nulifyer.Kerberos;
-using Nulifyer.Kerberos.Smb;
-using Nulifyer.Kerberos.Sql;
+using DomainPass;
+using DomainPass.Files;
+using DomainPass.Sql;
 using SqlLinqer;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -16,7 +16,7 @@ var kerberos = new KerberosContext(KerberosCredential.FromSettings(
     password: builder.Configuration.GetValue<string>("kerberos:password")));
 
 // File shares
-builder.Services.AddSingleton(new SmbFileSystem(kerberos));
+builder.Services.AddSingleton(new DomainFileSystem(kerberos));
 
 // SQL Server
 var settings = new SqlConnectionStringBuilder

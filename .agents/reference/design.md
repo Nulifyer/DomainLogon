@@ -6,7 +6,7 @@ Agreed 2026-12-22.
 
 `samples/` has a complete MVC app and a single-file console job, both with SqlLinqer. `lab/samples/check.sh` runs them.
 
-Both app types use the same three classes: `KerberosContext`, `KerberosSqlConnectionFactory` and `SmbFileSystem`. All are thread-safe and meant to be created once.
+Both app types use the same three classes: `KerberosContext`, `KerberosSqlConnectionFactory` and `DomainFileSystem`. All are thread-safe and meant to be created once.
 
 - `FromSettings` with nothing set means the process identity, so a developer's Windows machine needs no secrets. A half-filled section is an error, never a fallback. `FromKeytab`, `FromPassword` and `Process` remain for explicit choices.
 - `domain` is the AD DNS name, not the short NetBIOS name. It is separate from `username` because an account's sign-in suffix can differ from its domain.
@@ -16,7 +16,7 @@ Both app types use the same three classes: `KerberosContext`, `KerberosSqlConnec
 - Creating a context does no network work, so a web app starts while the domain controller is down. A job can call `SignInAsync()` first to fail early.
 - `CreateConnection()` returns an unopened `SqlConnection` for libraries that open it themselves, such as SqlLinqer, Dapper and EF Core. The ticket is then fetched during `Open`, synchronously when none is cached. `OpenAsync()` avoids that.
 - Every file operation has sync and async forms, as in `System.IO`.
-- Web apps inject `SmbFileSystem`; jobs can use the static `SmbFile` inside `Use()`. With no scope, `SmbFile` uses the process identity.
+- Web apps inject `DomainFileSystem`; jobs can use the static `DomainFile` inside `Use()`. With no scope, `DomainFile` uses the process identity.
 - There is no `AddKerberos` extension and no configuration package dependency: the setup lines in the samples are all there is.
 
 ## Lifetimes
@@ -33,18 +33,18 @@ The rule: keep the credential source, not the ticket.
 
 ## Packages
 
-**Nulifyer.Kerberos** owns credentials, domain controller discovery, tickets and renewal.
+**DomainPass** owns credentials, domain controller discovery, tickets and renewal.
 - Kerberos.NET stays internal: no public type exposes it, so it can be replaced.
 - Discovery uses DNS SRV records through a small built-in resolver. An explicit KDC list overrides it.
 - AES only by default. RC4 needs an explicit option.
 - Errors say what to fix: unknown SPN, clock skew, wrong password, expired password, no domain controller found.
 
-**Nulifyer.Kerberos.Sql** owns one SSPI provider for each context and server, so pooling works.
+**DomainPass.Sql** owns one SSPI provider for each context and server, so pooling works.
 - `OpenAsync` fetches the ticket first, because SqlClient's callback is synchronous.
 - It checks for ICU up front, and the error names the image to use.
 - It never turns on `TrustServerCertificate`.
 
-**Nulifyer.Kerberos.Smb** owns the SMB 3 client and the file API.
+**DomainPass.Files** owns the SMB 3 client and the file API.
 - Dialects 3.0, 3.0.2 and 3.1.1. Signing always, encryption when the server or the share requires it.
 - One TCP connection and session for each server and identity, shared by concurrent requests and closed when idle.
 - On session expiry: reauthenticate the same session, then retry the refused request once.
@@ -52,8 +52,8 @@ The rule: keep the credential source, not the ticket.
 - DFS: a server that answers `PathNotCovered` is asked for the link's targets. A path that starts with the account's domain goes to a domain controller first. Answers are cached for as long as the server says, between 30 seconds and an hour, and the first target that answers is used from then on.
 - A search that matches nothing returns an empty list, although the server answers with an error status.
 - NTSTATUS codes map to the exceptions `System.IO` throws, with matching `HResult` values.
-- `SmbPath` replaces `System.IO.Path` for share paths: on Linux, `Path.GetFileName` does not split on `\`.
-- Types: `SmbFile`, `SmbDirectory`, `SmbPath`, `SmbFileInfo`, `SmbDirectoryInfo`, a seekable async `Stream`, and `SmbFileSystem`.
+- `DomainPath` replaces `System.IO.Path` for share paths: on Linux, `Path.GetFileName` does not split on `\`.
+- Types: `DomainFile`, `DomainDirectory`, `DomainPath`, `DomainFileInfo`, `DomainDirectoryInfo`, a seekable async `Stream`, and `DomainFileSystem`.
 
 ## Platform behavior
 
