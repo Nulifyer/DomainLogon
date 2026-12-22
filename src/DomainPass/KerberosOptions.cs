@@ -18,6 +18,12 @@ public sealed class KerberosOptions
     /// <summary>Allows RC4, which is broken and off in current domains. Use it only for an account that has no AES keys.</summary>
     public bool AllowRc4 { get; set; }
 
+    /// <summary>
+    /// Opens local files as the running process instead of this account. It matters only on Windows: elsewhere a domain account
+    /// does not exist for the local disk, so local files are always opened as the process.
+    /// </summary>
+    public bool LocalFilesAsProcess { get; set; }
+
     /// <summary>Receives sign-in and ticket logs. Passwords, keys and tickets are never logged by this package.</summary>
     public ILoggerFactory? LoggerFactory { get; set; }
 }

@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Net.Sockets;
+using System.Security.Principal;
 using Kerberos.NET;
 using Kerberos.NET.Client;
 using Kerberos.NET.Configuration;
@@ -10,6 +11,7 @@ using Kerberos.NET.Entities;
 using Kerberos.NET.Transport;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Win32.SafeHandles;
 
 namespace DomainPass;
 
@@ -32,6 +34,8 @@ public sealed class KerberosContext : IDisposable
     private readonly Lock sync = new();
     private Task<SignedInSession>? session;
     private (KerberosException Error, DateTimeOffset Until)? rejection;
+    private readonly Lock windowsSync = new();
+    private SafeAccessTokenHandle? windowsToken;
     private bool disposed;
 
     static KerberosContext()
@@ -163,6 +167,33 @@ public sealed class KerberosContext : IDisposable
         return [.. records.Where(r => r.Type == DnsRecordType.SRV).OrderBy(r => r.Priority).Select(r => r.Target.TrimEnd('.'))];
     }
 
+    /// <summary>
+    /// Runs work on local files. On Windows it runs as this account, unless <see cref="KerberosOptions.LocalFilesAsProcess"/> is set.
+    /// Windows checks access when a file is opened, so the result of the work can be used afterwards.
+    /// </summary>
+    internal async Task<T> RunLocallyAsync<T>(Func<T> work, CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!OperatingSystem.IsWindows() || IsWindowsIdentity || options.LocalFilesAsProcess)
+        {
+            return work();
+        }
+
+        if (windowsToken is null)
+        {
+            // The domain checks the password first. That gives clear errors, and a wrong one is not tried a second time.
+            await GetSessionAsync(replace: null, cancellationToken).ConfigureAwait(false);
+            lock (windowsSync)
+            {
+                ObjectDisposedException.ThrowIf(disposed, this);
+                windowsToken ??= credential.SignInToWindows();
+            }
+        }
+
+        return WindowsIdentity.RunImpersonated(windowsToken, work);
+    }
+
     /// <summary>For callers that cannot await, such as SqlClient's sign-in callback.</summary>
     internal KerberosTicket GetTicket(string service) => Blocking.Run(() => GetTicketAsync(service));
 
@@ -180,6 +211,11 @@ public sealed class KerberosContext : IDisposable
             disposed = true;
             last = session;
             session = null;
+        }
+
+        lock (windowsSync)
+        {
+            windowsToken?.Dispose();
         }
 
         Disposing?.Invoke();

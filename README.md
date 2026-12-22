@@ -6,7 +6,7 @@ Use an Active Directory account from .NET apps on Linux, including Alpine contai
 | --- | --- |
 | `DomainPass` | Signing in |
 | `DomainPass.Sql` | SQL Server, through Microsoft.Data.SqlClient |
-| `DomainPass.Files` | Windows file shares, with the methods of `System.IO` |
+| `DomainPass.Files` | Windows file shares and local files, with the methods of `System.IO` |
 
 Two complete apps are in [samples](samples): an MVC web app with dependency injection, and a scheduled job in a single C# file.
 
@@ -56,14 +56,34 @@ using (kerberos.Use())
 }
 ```
 
-- Local paths work too, so one piece of code can handle both.
+- Local paths work too, so one piece of code can handle both. See [Local files](#local-files) for the account they use.
 - Build share paths with `DomainPath`. On Linux, `Path` does not understand `\\server\share`.
 - DFS paths work, both `\\corp.example\public` and links to other servers.
 - Use the server's real name. An alias or an IP address works only if the domain has a service principal name (SPN) for it.
 - The server must support SMB 3.0 or later, which Windows Server has since 2012.
 - Any .NET 10 image works, including the plain `runtime:10.0-alpine`.
 
-Differences from `System.IO`:
+### Local files
+
+On Windows, `DomainFileSystem` and `DomainFile` open local paths as your account too. Plain `File` always uses the account that runs the process, even inside a `Use()` block:
+
+```csharp
+using (kerberos.Use())
+{
+    DomainFile.WriteAllText(@"D:\import\in.csv", text); // as svc-app
+    File.Delete(@"C:\Temp\old.log");                    // as the process
+}
+```
+
+- The computer must be joined to the account's domain, or to one that trusts it.
+- The account must sign in with a password. A keytab is not enough for Windows.
+- The account needs its own access to every local folder you use, including `%TEMP%`. Mapped drives such as `Z:` do not work; use the share path.
+
+If one of these does not hold, set `new KerberosOptions { LocalFilesAsProcess = true }` to open local files as the process.
+
+On Linux, a domain account does not exist for the local disk. Local files are always opened as the user that runs the process.
+
+### Differences from `System.IO`
 
 - Symbolic links are listed, but a search through subfolders does not enter them.
 - `FileStreamOptions.PreallocationSize` is ignored.

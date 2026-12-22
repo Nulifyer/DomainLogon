@@ -15,6 +15,7 @@ All of these were agreed by the user on 2026-12-22. Evidence for each is in `ref
 - 2026-12-22-sync-calls: Synchronous calls block at each wait on the caller's own thread (`Blocking`) and each connection has a receive thread; blocking on async code starved the thread pool under 1500 parallel writes. Evidence: src/DomainPass/Blocking.cs.
 - 2026-12-22-dfs-delete: A recursive delete stops at a DFS link instead of emptying the share behind it. Evidence: tests/DomainPass.Tests/Lab/DfsTests.cs.
 - 2026-12-22-name: The packages are `DomainPass`, `DomainPass.Sql` and `DomainPass.Files`, and the file types start with `Domain`, confirmed by the user; the name says what callers get, and the file types also open local paths (rejected: Nulifyer.Kerberos.*, Kerbridge, Domainless, DomainLinqer). Evidence: README.md.
+- 2026-12-22-local-identity: On Windows our file types open local paths as the context's account by default, and plain `File` stays the process account; `LocalFilesAsProcess` turns it off, confirmed by the user (rejected: falling back to the process account when Windows refuses the logon). Evidence: src/DomainPass/WindowsLogon.cs. Revisit when: the Windows check shows it does not work as designed.
 
 ## Open decisions
 - Licence and package credits: the user handles these. No licence file or licence metadata is added.

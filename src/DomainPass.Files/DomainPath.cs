@@ -13,7 +13,10 @@ public static class DomainPath
 
     /// <summary>True when the path starts with two separators, as in <c>\\server\share</c>.</summary>
     /// <param name="path">The path to check.</param>
-    public static bool IsSharePath([NotNullWhen(true)] string? path) => path is { Length: > 2 } && IsSeparator(path[0]) && IsSeparator(path[1]);
+    public static bool IsSharePath([NotNullWhen(true)] string? path) =>
+        path is { Length: > 2 } && IsSeparator(path[0]) && IsSeparator(path[1])
+        // \\?\C:\ and \\.\C:\ are Windows' long forms of local paths.
+        && path[2] is not ('?' or '.');
 
     /// <summary>Joins paths, like <see cref="Path.Combine(string[])"/>. A later part that is a full path replaces the earlier ones.</summary>
     /// <param name="paths">The parts to join.</param>

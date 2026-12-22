@@ -34,7 +34,10 @@ public enum KerberosFailure
     TicketExpired,
 
     /// <summary>No process identity is configured on this machine.</summary>
-    NoProcessIdentity
+    NoProcessIdentity,
+
+    /// <summary>Windows did not let the account use local files on this computer.</summary>
+    NoLocalAccess
 }
 
 /// <summary>A Kerberos sign-in or ticket request failed.</summary>

@@ -21,6 +21,7 @@ Request source: user request of 2026-12-22. Confirmed there:
 - [x] Both work with a password, a keytab and the process identity.
 - [x] SQL and SMB keep working, with no caller action, for longer than one ticket lifetime.
 - [x] One contract test suite passes against `System.IO` on a local folder and against `DomainFile` on a share, including exception types and `HResult`.
+- [ ] On a domain-joined Windows computer, local files are opened as the context's account.
 - [ ] The packages pass the same scenarios on Windows against a real Active Directory domain.
 
 ## Scope

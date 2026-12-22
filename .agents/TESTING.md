@@ -23,6 +23,9 @@ SQL_TAG=2025-latest docker compose up -d --wait sql               # then run the
 docker compose down -v
 ```
 
+## Windows check
+Not run yet. On a Windows computer joined to the domain, set `DOMAINPASS_DOMAIN`, `DOMAINPASS_USERNAME` and `DOMAINPASS_PASSWORD` to a normal account other than the one running the tests, then run the fast checks. `WindowsAccountTests` is skipped without them. The lab tests have the lab's names built in, so they need a way to point at the Windows domain first.
+
 ## Environment
 - Docker or rootless Podman with Compose, and the free subnet 10.89.77.0/24. Only rootless Podman has been tried.
 - Samba's KDC refuses tickets with under two minutes left, so expiry tests need at least 150 seconds.
@@ -30,6 +33,7 @@ docker compose down -v
 - The host may have a newer .NET than 10. New members of `System.IO.File` then fail `DomainFilesTests` until they are offered or listed as not offered.
 
 ## Known gaps
+- Local files as the account on Windows: the code compiles, and a Linux test shows that every operation goes through it, but the logon itself has never run.
 - Windows Server, a Windows KDC, the packages on Windows, Azure Files and NAS devices.
 - Domain-based DFS namespaces other than `sysvol`, cross-realm trusts, SQL named instances, availability groups and Extended Protection.
 - arm64 and native AOT.

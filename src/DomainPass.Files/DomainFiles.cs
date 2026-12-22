@@ -367,10 +367,9 @@ public sealed class DomainFiles
     {
         var source = system.For(sourceFileName);
         var destination = system.For(destFileName);
-        if (source is LocalBackend && destination is LocalBackend)
+        if (source is LocalBackend local && source == destination)
         {
-            // It can clone on file systems that support that.
-            await Task.Run(() => File.Copy(sourceFileName, destFileName, overwrite), cancellationToken).ConfigureAwait(false);
+            await local.CopyAsync(sourceFileName, destFileName, overwrite, cancellationToken).ConfigureAwait(false);
             return;
         }
 

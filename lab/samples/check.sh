@@ -8,6 +8,7 @@ web() { docker compose exec -T web wget -qO- "$@"; }
 
 docker compose --profile samples build web job
 on_files 'mkdir -p /srv/data/in /srv/data/done /srv/data/exports; chmod 777 /srv/data/in /srv/data/done /srv/data/exports
+  find /srv/data/in /srv/data/done -name "*.csv" -delete
   printf "Contoso,10.50\nFabrikam,20\n" > /srv/data/in/first.csv; printf "Adatum,30\n" > /srv/data/in/second.csv; chmod 666 /srv/data/in/*'
 
 echo "== job: imports two files, then finds none"

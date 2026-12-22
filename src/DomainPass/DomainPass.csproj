@@ -1,5 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <!-- LibraryImport generates its marshalling with pointers. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Description>Signs .NET apps in to Active Directory from Linux, including Alpine containers, and from Windows. No krb5 package needed.</Description>
   </PropertyGroup>
   <ItemGroup>

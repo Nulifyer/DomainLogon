@@ -1,5 +1,7 @@
+using System.Runtime.Versioning;
 using Kerberos.NET.Credentials;
 using Kerberos.NET.Crypto;
+using Microsoft.Win32.SafeHandles;
 
 namespace DomainPass;
 
@@ -75,6 +77,12 @@ public abstract class KerberosCredential
     /// <summary>Reads what a sign-in needs. Called for every sign-in, because files can change.</summary>
     internal abstract SignInMaterial Load();
 
+    /// <summary>Signs in to this Windows computer. The domain must have accepted the credential before.</summary>
+    [SupportedOSPlatform("windows")]
+    internal virtual SafeAccessTokenHandle SignInToWindows() => throw new KerberosException(
+        KerberosFailure.NoLocalAccess,
+        $"Windows needs the account's password to open local files as that account, and this is a {this}. Sign in with a password, or set {nameof(KerberosOptions)}.{nameof(KerberosOptions.LocalFilesAsProcess)}.");
+
     internal static string NormalizeDomain(string domain, string parameterName)
     {
         domain = domain.Trim().TrimEnd('.');
@@ -122,6 +130,10 @@ public abstract class KerberosCredential
     {
         internal override SignInMaterial Load() =>
             new(realm, $"{username}@{realm}", new KerberosPasswordCredential(username, password, realm) { PrincipalNameType = SignInMaterial.NameType(username) });
+
+        [SupportedOSPlatform("windows")]
+        internal override SafeAccessTokenHandle SignInToWindows() =>
+            WindowsLogon.SignIn(username.Contains('@') ? username : $"{username}@{realm}", password);
 
         public override string ToString() => $"{username}@{realm}";
     }

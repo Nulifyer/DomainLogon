@@ -4,10 +4,8 @@ using DomainPass.Files.Protocol;
 namespace DomainPass.Files.Backends;
 
 /// <summary>Uses System.IO: for local paths, and for shares when Windows signs in with the process identity.</summary>
-internal sealed class LocalBackend : IFileBackend
+internal sealed class LocalBackend(KerberosContext context) : IFileBackend
 {
-    public static LocalBackend Instance { get; } = new();
-
     public Task<Stream> OpenAsync(string path, FileStreamOptions options, CancellationToken cancellationToken) =>
         Run<Stream>(() => new FileStream(path, options), cancellationToken);
 
@@ -45,6 +43,15 @@ internal sealed class LocalBackend : IFileBackend
 
     public Task CreateDirectoryAsync(string path, CancellationToken cancellationToken) => Run(() => _ = Directory.CreateDirectory(path), cancellationToken);
 
+    /// <summary>Copies between two local paths. System.IO can clone on file systems that support that.</summary>
+    public Task CopyAsync(string source, string destination, bool overwrite, CancellationToken cancellationToken)
+    {
+        Task Copy() => Run(() => File.Copy(source, destination, overwrite), cancellationToken);
+
+        // This one can take long, so an asynchronous caller gets its thread back.
+        return Blocking.IsActive ? Copy() : Task.Run(Copy, cancellationToken);
+    }
+
     // System.IO copies by itself when the paths are on different volumes.
     public Task<bool> TryMoveFileAsync(string source, string destination, bool overwrite, CancellationToken cancellationToken) =>
         Run(() =>
@@ -57,21 +64,31 @@ internal sealed class LocalBackend : IFileBackend
 
     public async IAsyncEnumerable<(string Path, SmbEntry Entry)> EnumerateAsync(string path, string pattern, EnumerationOptions options, EntryKinds kinds, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        await Task.CompletedTask.ConfigureAwait(false);
-        var names = kinds switch
+        using var names = await Run(() => (kinds switch
         {
             EntryKinds.Files => Directory.EnumerateFiles(path, pattern, options),
             EntryKinds.Directories => Directory.EnumerateDirectories(path, pattern, options),
             _ => Directory.EnumerateFileSystemEntries(path, pattern, options)
-        };
-        foreach (var name in names)
+        }).GetEnumerator(), cancellationToken).ConfigureAwait(false);
+
+        // Subfolders are opened along the way, so every step runs as the account.
+        while (await Run(() => Next(names), cancellationToken).ConfigureAwait(false) is { } found)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (Find(name) is { } entry)
+            yield return found;
+        }
+    }
+
+    private static (string Path, SmbEntry Entry)? Next(IEnumerator<string> names)
+    {
+        while (names.MoveNext())
+        {
+            if (Find(names.Current) is { } entry)
             {
-                yield return (name, entry);
+                return (names.Current, entry);
             }
         }
+
+        return null;
     }
 
     private static SmbEntry? Find(string path)
@@ -82,27 +99,21 @@ internal sealed class LocalBackend : IFileBackend
             : null;
     }
 
-    private static Task Run(Action work, CancellationToken cancellationToken) => Run(() =>
+    private Task Run(Action work, CancellationToken cancellationToken) => Run(() =>
     {
         work();
         return true;
     }, cancellationToken);
 
-    /// <summary>Puts exceptions in the task, as asynchronous callers expect.</summary>
-    private static Task<T> Run<T>(Func<T> work, CancellationToken cancellationToken)
+    private async Task<T> Run<T>(Func<T> work, CancellationToken cancellationToken)
     {
-        if (cancellationToken.IsCancellationRequested)
-        {
-            return Task.FromCanceled<T>(cancellationToken);
-        }
-
         try
         {
-            return Task.FromResult(work());
+            return await context.RunLocallyAsync(work, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception e)
+        catch (KerberosException e)
         {
-            return Task.FromException<T>(e);
+            throw new IOException($"Local files could not be opened as the domain account. {e.Message}", e);
         }
     }
 }

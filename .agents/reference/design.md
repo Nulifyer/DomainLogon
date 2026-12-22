@@ -60,6 +60,10 @@ The rule: keep the credential source, not the ticket.
 | Identity | Linux | Windows |
 | --- | --- | --- |
 | Password or keytab | Our client | Our client |
+| Local files, password | The process | The account, by impersonation |
+| Local files, keytab | The process | An error, unless `LocalFilesAsProcess` is set |
 | Process | Keytab or ticket cache named by the standard variables | `System.IO` and SqlClient built-in sign-in |
+
+Local files on Windows: `KerberosContext.RunLocallyAsync` signs in to the domain, then gets a token with `LogonUser` (network logon) and keeps it until the context is disposed. Only the opening, listing, moving or deleting runs impersonated. Windows checks access then, so an open stream keeps working. The domain sees a wrong password once, not twice. No fallback to the process account: a failed logon is an error.
 
 On Windows the process path therefore keeps the operating system's own DFS, caching and group managed service accounts, and needs no native interop from us.
