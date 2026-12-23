@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Text;
 
 namespace DomainPass.Files.Protocol;
@@ -7,7 +8,8 @@ namespace DomainPass.Files.Protocol;
 internal sealed class SmbOpenFile : IAsyncDisposable
 {
     // Large transfers run as several requests at once, because one at a time waits a round trip for each.
-    private const int TransferSize = 1024 * 1024;
+    // 64 KiB less than 1 MiB, so that a request fits a pooled buffer of 1 MiB with its header.
+    private const int TransferSize = 960 * 1024;
     private const int ParallelTransfers = 8;
     private const int DirectoryBufferSize = 64 * 1024;
 
@@ -157,6 +159,83 @@ internal sealed class SmbOpenFile : IAsyncDisposable
         {
             await SettleAsync(running).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>Asks for data without waiting for it. The server can send less, and it sends nothing at the end of the file.</summary>
+    public async Task<SmbSentTransfer> StartReadAsync(long offset, int length, CancellationToken cancellationToken)
+    {
+        length = Math.Min(length, connection.MaxRead);
+        return new(await connection.StartAsync(BuildRead(offset, length), CreditsFor(length), tree, cancellationToken).ConfigureAwait(false), offset, length);
+    }
+
+    /// <summary>Like <see cref="StartReadAsync"/>, but returns null when the server has no room for a request that nobody waits for yet.</summary>
+    public async Task<SmbSentTransfer?> TryStartReadAsync(long offset, int length)
+    {
+        length = Math.Min(length, connection.MaxRead);
+        var sent = await connection.TryStartAsync(BuildRead(offset, length), CreditsFor(length), tree).ConfigureAwait(false);
+        return sent is null ? null : new(sent, offset, length);
+    }
+
+    public async Task<SmbData> FinishReadAsync(SmbSentTransfer sent, CancellationToken cancellationToken)
+    {
+        var response = await connection.FinishAsync(sent.Request, null, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (response.Status == NtStatus.EndOfFile)
+            {
+                response.Dispose();
+                return default;
+            }
+
+            SmbError.ThrowIfFailed(response.Status, path);
+            var body = response.FixedBody(16);
+            var data = response.DataMemory(body[2], BinaryPrimitives.ReadInt32LittleEndian(body[4..]));
+            if (data.Length > sent.Length)
+            {
+                throw new SmbProtocolException("The server sent more data than was asked for.");
+            }
+
+            Record(connection.ReadLatency, sent.Request, data.Length);
+            return new(response, data);
+        }
+        catch
+        {
+            response.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Sends as much of the data as the server has room for, without waiting until it is written. The data must not change before the answer.</summary>
+    public async Task<SmbSentTransfer> StartWriteAsync(long offset, ReadOnlyMemory<byte> data, CancellationToken cancellationToken)
+    {
+        var source = data[..Math.Min(data.Length, connection.MaxWrite)];
+        var sent = await connection.StartAsync(credit =>
+        {
+            var part = source.Span[..Math.Min(source.Length, credit.Charge * SmbCredit.BytesPerCredit)];
+            var request = new SmbRequest(SmbCommand.Write, 49, 48 + part.Length);
+            BinaryPrimitives.WriteUInt16LittleEndian(request.Body[2..], SmbRequest.HeaderLength + 48);
+            BinaryPrimitives.WriteInt32LittleEndian(request.Body[4..], part.Length);
+            BinaryPrimitives.WriteInt64LittleEndian(request.Body[8..], offset);
+            id.CopyTo(request.Body[16..]);
+            part.CopyTo(request.Body[48..]);
+            return request;
+        }, CreditsFor(source.Length), tree, cancellationToken).ConfigureAwait(false);
+        return new(sent, offset, source.Length);
+    }
+
+    /// <summary>Returns how many bytes the server wrote, which can be less than there were.</summary>
+    public async Task<int> FinishWriteAsync(SmbSentTransfer sent, CancellationToken cancellationToken)
+    {
+        using var response = await connection.FinishAsync(sent.Request, null, cancellationToken).ConfigureAwait(false);
+        SmbError.ThrowIfFailed(response.Status, path);
+        var written = BinaryPrimitives.ReadInt32LittleEndian(response.FixedBody(16)[4..]);
+        if (written <= 0 || written > sent.Length)
+        {
+            throw new SmbProtocolException("The server reported a wrong number of written bytes.");
+        }
+
+        Record(connection.WriteLatency, sent.Request, written);
+        return written;
     }
 
     /// <summary>Makes the server write everything it holds for this file to its disk.</summary>
@@ -319,6 +398,24 @@ internal sealed class SmbOpenFile : IAsyncDisposable
         return response.Data(BinaryPrimitives.ReadUInt16LittleEndian(body[2..]), BinaryPrimitives.ReadInt32LittleEndian(body[4..]));
     }
 
+    private static void Record(LowestLatency latency, SmbSentRequest request, int length)
+    {
+        // A short answer says nothing about how long a full one takes.
+        if (length >= SmbCredit.BytesPerCredit)
+        {
+            latency.Add(request.Latency, Stopwatch.GetTimestamp());
+        }
+    }
+
+    private Func<SmbCredit, SmbRequest> BuildRead(long offset, int length) => credit =>
+    {
+        var request = new SmbRequest(SmbCommand.Read, 49, 49);
+        BinaryPrimitives.WriteInt32LittleEndian(request.Body[4..], Math.Min(length, credit.Charge * SmbCredit.BytesPerCredit));
+        BinaryPrimitives.WriteInt64LittleEndian(request.Body[8..], offset);
+        id.CopyTo(request.Body[16..]);
+        return request;
+    };
+
     private static int CreditsFor(int length) => ((length - 1) / SmbCredit.BytesPerCredit) + 1;
 
     private static async Task SettleAsync<T>(IEnumerable<Task<T>> tasks)
@@ -334,36 +431,15 @@ internal sealed class SmbOpenFile : IAsyncDisposable
         var total = 0;
         while (total < buffer.Length)
         {
-            var start = offset + total;
-            var wanted = Math.Min(buffer.Length - total, connection.MaxRead);
-            using var response = await connection.SendAsync(credit =>
-            {
-                var request = new SmbRequest(SmbCommand.Read, 49, 49);
-                BinaryPrimitives.WriteInt32LittleEndian(request.Body[4..], Math.Min(wanted, credit.Charge * SmbCredit.BytesPerCredit));
-                BinaryPrimitives.WriteInt64LittleEndian(request.Body[8..], start);
-                id.CopyTo(request.Body[16..]);
-                return request;
-            }, CreditsFor(wanted), tree, null, cancellationToken).ConfigureAwait(false);
-            if (response.Status == NtStatus.EndOfFile)
+            var sent = await StartReadAsync(offset + total, buffer.Length - total, cancellationToken).ConfigureAwait(false);
+            using var data = await FinishReadAsync(sent, cancellationToken).ConfigureAwait(false);
+            if (data.Memory.Length == 0)
             {
                 break;
             }
 
-            SmbError.ThrowIfFailed(response.Status, path);
-            var body = response.FixedBody(16);
-            var data = response.Data(body[2], BinaryPrimitives.ReadInt32LittleEndian(body[4..]));
-            if (data.Length > wanted)
-            {
-                throw new SmbProtocolException("The server sent more data than was asked for.");
-            }
-
-            if (data.Length == 0)
-            {
-                break;
-            }
-
-            data.CopyTo(buffer.Span[total..]);
-            total += data.Length;
+            data.Memory.CopyTo(buffer[total..]);
+            total += data.Memory.Length;
         }
 
         return total;
@@ -373,27 +449,8 @@ internal sealed class SmbOpenFile : IAsyncDisposable
     {
         while (buffer.Length > 0)
         {
-            var start = offset;
-            var source = buffer[..Math.Min(buffer.Length, connection.MaxWrite)];
-            using var response = await connection.SendAsync(credit =>
-            {
-                var data = source.Span[..Math.Min(source.Length, credit.Charge * SmbCredit.BytesPerCredit)];
-                var request = new SmbRequest(SmbCommand.Write, 49, 48 + data.Length);
-                BinaryPrimitives.WriteUInt16LittleEndian(request.Body[2..], SmbRequest.HeaderLength + 48);
-                BinaryPrimitives.WriteInt32LittleEndian(request.Body[4..], data.Length);
-                BinaryPrimitives.WriteInt64LittleEndian(request.Body[8..], start);
-                id.CopyTo(request.Body[16..]);
-                data.CopyTo(request.Body[48..]);
-                return request;
-            }, CreditsFor(source.Length), tree, null, cancellationToken).ConfigureAwait(false);
-            SmbError.ThrowIfFailed(response.Status, path);
-
-            var written = BinaryPrimitives.ReadInt32LittleEndian(response.FixedBody(16)[4..]);
-            if (written <= 0 || written > source.Length)
-            {
-                throw new SmbProtocolException("The server reported a wrong number of written bytes.");
-            }
-
+            var sent = await StartWriteAsync(offset, buffer, cancellationToken).ConfigureAwait(false);
+            var written = await FinishWriteAsync(sent, cancellationToken).ConfigureAwait(false);
             buffer = buffer[written..];
             offset += written;
         }
@@ -423,4 +480,17 @@ internal sealed class SmbOpenFile : IAsyncDisposable
             fill?.Invoke(request);
             return request;
         }, 1, tree, null, cancellationToken);
+}
+
+/// <summary>A part of a file that was asked for or sent.</summary>
+internal sealed record SmbSentTransfer(SmbSentRequest Request, long Start, int Length)
+{
+    /// <summary>Where the part ends that fits the credit. The rest needs another request.</summary>
+    public long End { get; } = Start + Math.Min(Length, Request.Credit.Charge * SmbCredit.BytesPerCredit);
+}
+
+/// <summary>Data from the server, in the buffer it arrived in. Disposing it ends its use.</summary>
+internal readonly record struct SmbData(SmbResponse? Response, ReadOnlyMemory<byte> Memory) : IDisposable
+{
+    public void Dispose() => Response?.Dispose();
 }

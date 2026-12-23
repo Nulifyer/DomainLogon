@@ -67,6 +67,8 @@ public sealed class KerberosContext : IDisposable
     /// </summary>
     public bool IsWindowsIdentity => ReferenceEquals(credential, KerberosCredential.Process) && OperatingSystem.IsWindows();
 
+    internal KerberosOptions Options => options;
+
     /// <summary>Raised once, when the context is disposed, so that connections made with it can close.</summary>
     internal event Action? Disposing;
 

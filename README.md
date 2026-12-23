@@ -85,10 +85,28 @@ If one of these does not hold, set `new KerberosOptions { LocalFilesAsProcess = 
 
 On Linux, a domain account does not exist for the local disk. Local files are always opened as the user that runs the process.
 
+### Speed and memory
+
+Streams on a share read ahead and write behind. Their buffers start at 512 KB, grow when the network needs it, and shrink when your code is the slow part. You only set the limits, and only if the defaults do not fit:
+
+```csharp
+var kerberos = new KerberosContext(credential, new KerberosOptions
+{
+    MaxFileBufferSize = 32 * 1024 * 1024,       // one open file; the default is 16 MB
+    MaxTotalFileBufferSize = 64 * 1024 * 1024   // all open files together; the default is 1/8 of the memory .NET may use
+});
+```
+
+- Raise `MaxFileBufferSize` for a fast connection to a distant server. It needs about twice the speed times the round trip: 500 MB/s with 10 ms is 10 MB.
+- Lower `MaxTotalFileBufferSize` when memory is short. Every open file still gets 256 KB.
+- A file that others may write to (`FileShare.Write`) is not read ahead, so that you see their changes.
+
 ### Differences from `System.IO`
 
 - Symbolic links are listed, but a search through subfolders does not enter them.
 - `FileStreamOptions.PreallocationSize` is ignored.
+- `FileStreamOptions.BufferSize` sets the size only with `FileOptions.RandomAccess`. 0 or 1 turns buffering off, as usual.
+- A write that fails can throw at a later write, at `Flush` or when the stream closes, and every call after it throws too. The file can then have a gap. Call `Flush` where you must know that the server has everything.
 - `FileSystemWatcher`, access control lists and memory-mapped files are not available.
 
 An open file whose connection is lost throws an `IOException`. Open it again to continue: the next call makes a new connection.

@@ -21,6 +21,7 @@ internal sealed class SmbClient : IAsyncDisposable
     {
         this.context = context;
         this.options = options;
+        Budget = TransferBudget.For(context.Options);
         // The timer must not keep a forgotten client alive.
         var self = new WeakReference<SmbClient>(this);
         idleTimer = new Timer(_ =>
@@ -31,6 +32,9 @@ internal sealed class SmbClient : IAsyncDisposable
             }
         }, null, options.IdleTimeout / 4, options.IdleTimeout / 4);
     }
+
+    /// <summary>What the open files of this client may hold in buffers.</summary>
+    public TransferBudget Budget { get; }
 
     /// <summary>Returns the client that all callers with this context share.</summary>
     public static SmbClient For(KerberosContext context) => Clients.GetValue(context, static created =>

@@ -27,7 +27,7 @@ internal sealed class ShareBackend(SmbClient client) : IFileBackend
             ToCreateOptions(options.Options),
             FileAttributes.Normal,
             cancellationToken).ConfigureAwait(false);
-        return new SmbFileStream(file, options);
+        return new SmbFileStream(file, options, client.Budget);
     }
 
     public async Task<SmbEntry?> FindAsync(string path, CancellationToken cancellationToken)

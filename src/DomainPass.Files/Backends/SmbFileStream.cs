@@ -1,44 +1,46 @@
-using System.Buffers;
+using System.Diagnostics;
 using DomainPass.Files.Protocol;
 
 namespace DomainPass.Files.Backends;
 
-/// <summary>A seekable stream over an open file. Like FileStream, it is for one caller at a time.</summary>
+/// <summary>
+/// A seekable stream over an open file. Like FileStream, it is for one caller at a time. It reads ahead and writes behind, as much as
+/// the network needs. <see cref="FileStreamOptions.BufferSize"/> counts only for random access, or to turn all buffering off.
+/// </summary>
 internal sealed class SmbFileStream : Stream
 {
-    // Each request waits for a network round trip, so the buffer is larger than FileStream's 4 KiB.
-    private const int DefaultBufferSize = 256 * 1024;
-    private const int CopyBufferSize = 4 * 1024 * 1024;
-
     private readonly SmbOpenFile file;
     private readonly FileAccess access;
     private readonly bool isShared;
-    private readonly int bufferSize;
     private readonly long appendStart = -1;
+    private readonly SmbReadAhead reader;
+    private readonly SmbWriteBehind writer;
 
-    // The buffer holds either data that was read or data that is still to be written.
-    private byte[]? buffer;
-    private long bufferStart;
-    private int bufferCount;
-    private bool isUnwritten;
+    // Calls of this size or more go to the server as they are.
+    private readonly int directSize;
 
     private long position;
     private long length;
     private bool isDisposed;
 
-    public SmbFileStream(SmbOpenFile file, FileStreamOptions options)
+    public SmbFileStream(SmbOpenFile file, FileStreamOptions options, TransferBudget budget)
     {
         this.file = file;
         access = options.Access;
         isShared = options.Share.HasFlag(FileShare.Write);
         length = file.Entry.Length;
-        bufferSize = options.BufferSize <= 1 ? 0
-            : options.Options.HasFlag(FileOptions.RandomAccess) ? options.BufferSize
-            : Math.Max(options.BufferSize, DefaultBufferSize);
         if (options.Mode == FileMode.Append)
         {
             appendStart = position = length;
         }
+
+        var hasBuffer = options.BufferSize > 1;
+        var isSequential = hasBuffer && !options.Options.HasFlag(FileOptions.RandomAccess);
+        directSize = isSequential ? int.MaxValue : hasBuffer ? options.BufferSize : 0;
+        var size = isSequential ? TransferWindow.SmallestRequest : options.BufferSize;
+        var now = Stopwatch.GetTimestamp();
+        reader = new(file, isSequential && CanRead ? new(budget, file.Connection.ReadLatency, isReading: true, now) : null, size);
+        writer = new(file, isSequential && CanWrite ? new(budget, file.Connection.WriteLatency, isReading: false, now) : null, size);
     }
 
     public override bool CanRead => !isDisposed && access.HasFlag(FileAccess.Read);
@@ -58,7 +60,7 @@ internal sealed class SmbFileStream : Stream
                 length = Blocking.Run(() => file.QueryAsync(CancellationToken.None)).Length;
             }
 
-            return Math.Max(length, isUnwritten ? bufferStart + bufferCount : 0);
+            return Math.Max(length, writer.UnwrittenEnd);
         }
     }
 
@@ -130,19 +132,30 @@ internal sealed class SmbFileStream : Stream
             return read;
         }
 
-        await WriteBufferAsync(cancellationToken).ConfigureAwait(false);
-        if (buffer.Length >= bufferSize)
+        await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
+        if (buffer.Length >= directSize)
         {
             read = await file.ReadAsync(position, buffer, cancellationToken).ConfigureAwait(false);
             position += read;
             return read;
         }
 
-        bufferCount = 0;
-        this.buffer ??= ArrayPool<byte>.Shared.Rent(bufferSize);
-        bufferCount = await file.ReadAsync(position, this.buffer.AsMemory(0, bufferSize), cancellationToken).ConfigureAwait(false);
-        bufferStart = position;
-        TryReadBuffered(buffer.Span, out read);
+        do
+        {
+            // What others write must not be missed, so data is fetched early only when the file is closed to other writers.
+            var data = await reader.GetAsync(position + read, length, canReadAhead: !isShared, cancellationToken).ConfigureAwait(false);
+            if (data.Length == 0)
+            {
+                break;
+            }
+
+            var count = Math.Min(data.Length, buffer.Length - read);
+            data[..count].CopyTo(buffer[read..]);
+            read += count;
+        }
+        while (buffer.Length >= TransferWindow.SmallestRequest && read < buffer.Length && position + read < length);
+
+        position += read;
         return read;
     }
 
@@ -179,18 +192,19 @@ internal sealed class SmbFileStream : Stream
             return;
         }
 
-        await WriteBufferAsync(cancellationToken).ConfigureAwait(false);
-        bufferCount = 0;
-        if (buffer.Length >= bufferSize)
+        reader.Clear();
+        if (buffer.Length >= directSize)
         {
+            await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
             await file.WriteAsync(position, buffer, cancellationToken).ConfigureAwait(false);
-            position += buffer.Length;
-            length = Math.Max(length, position);
-            return;
+        }
+        else
+        {
+            await writer.WriteAsync(position, buffer, cancellationToken).ConfigureAwait(false);
         }
 
-        this.buffer ??= ArrayPool<byte>.Shared.Rent(bufferSize);
-        TryWriteBuffered(buffer.Span);
+        position += buffer.Length;
+        length = Math.Max(length, position);
     }
 
     /// <summary>Sends everything to the server. As with FileStream, the server can still hold it in memory.</summary>
@@ -199,7 +213,7 @@ internal sealed class SmbFileStream : Stream
     public override Task FlushAsync(CancellationToken cancellationToken)
     {
         ThrowIfDisposed();
-        return WriteBufferAsync(cancellationToken);
+        return writer.FlushAsync(cancellationToken);
     }
 
     public override void SetLength(long value)
@@ -213,10 +227,10 @@ internal sealed class SmbFileStream : Stream
 
         Blocking.Run(async () =>
         {
-            await WriteBufferAsync(CancellationToken.None).ConfigureAwait(false);
+            await writer.FlushAsync(CancellationToken.None).ConfigureAwait(false);
             await file.SetLengthAsync(value, CancellationToken.None).ConfigureAwait(false);
         });
-        bufferCount = 0;
+        reader.Clear();
         length = value;
         position = Math.Min(position, value);
     }
@@ -225,35 +239,12 @@ internal sealed class SmbFileStream : Stream
     {
         ValidateCopyToArguments(destination, bufferSize);
         ThrowIfCannotRead();
-        await WriteBufferAsync(cancellationToken).ConfigureAwait(false);
-
-        // One buffer is written while the next is read.
-        var size = (int)Math.Clamp(length - position, 1, CopyBufferSize);
-        var current = ArrayPool<byte>.Shared.Rent(size);
-        var next = ArrayPool<byte>.Shared.Rent(size);
-        Task<int>? reading = null;
-        try
+        await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
+        var end = isShared ? (await file.QueryAsync(cancellationToken).ConfigureAwait(false)).Length : length;
+        while (await reader.GetAsync(position, end, canReadAhead: true, cancellationToken).ConfigureAwait(false) is { Length: > 0 } data)
         {
-            var count = await file.ReadAsync(position, current.AsMemory(0, size), cancellationToken).ConfigureAwait(false);
-            while (count > 0)
-            {
-                var (start, target) = (position + count, next.AsMemory(0, size));
-                reading = Blocking.Detach(() => file.ReadAsync(start, target, cancellationToken));
-                await destination.WriteAsync(current.AsMemory(0, count), cancellationToken).ConfigureAwait(false);
-                position += count;
-                count = await Blocking.WaitFor(reading).ConfigureAwait(false);
-                (current, next) = (next, current);
-            }
-        }
-        finally
-        {
-            if (reading is not null)
-            {
-                await ((Task)reading).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-            }
-
-            ArrayPool<byte>.Shared.Return(current);
-            ArrayPool<byte>.Shared.Return(next);
+            await destination.WriteAsync(data, cancellationToken).ConfigureAwait(false);
+            position += data.Length;
         }
     }
 
@@ -268,16 +259,16 @@ internal sealed class SmbFileStream : Stream
 
         try
         {
-            await WriteBufferAsync(CancellationToken.None).ConfigureAwait(false);
+            if (!writer.HasFailed)
+            {
+                await writer.FlushAsync(CancellationToken.None).ConfigureAwait(false);
+            }
         }
         finally
         {
             isDisposed = true;
-            if (Interlocked.Exchange(ref buffer, null) is { } rented)
-            {
-                ArrayPool<byte>.Shared.Return(rented);
-            }
-
+            reader.Dispose();
+            writer.Dispose();
             await file.DisposeAsync().ConfigureAwait(false);
         }
     }
@@ -299,14 +290,14 @@ internal sealed class SmbFileStream : Stream
             return true;
         }
 
-        var offset = position - bufferStart;
-        if (isUnwritten || offset < 0 || offset >= bufferCount)
+        // Writing drops what was read, so data that is held is never older than a write.
+        if (target.Length >= TransferWindow.SmallestRequest || !reader.TryGet(position, out var data))
         {
             return false;
         }
 
-        read = Math.Min(target.Length, bufferCount - (int)offset);
-        buffer.AsSpan((int)offset, read).CopyTo(target);
+        read = Math.Min(target.Length, data.Length);
+        data.Span[..read].CopyTo(target);
         position += read;
         return true;
     }
@@ -314,43 +305,14 @@ internal sealed class SmbFileStream : Stream
     private bool TryWriteBuffered(ReadOnlySpan<byte> source)
     {
         ThrowIfCannotWrite();
-        if (source.Length == 0)
-        {
-            return true;
-        }
-
-        if (buffer is null || source.Length >= bufferSize)
+        if (source.Length > 0 && !writer.TryAdd(position, source))
         {
             return false;
         }
 
-        if (!isUnwritten)
-        {
-            bufferStart = position;
-            bufferCount = 0;
-        }
-
-        if (position != bufferStart + bufferCount || source.Length > bufferSize - bufferCount)
-        {
-            return false;
-        }
-
-        source.CopyTo(buffer.AsSpan(bufferCount));
-        bufferCount += source.Length;
-        isUnwritten = true;
         position += source.Length;
+        length = Math.Max(length, position);
         return true;
-    }
-
-    private async Task WriteBufferAsync(CancellationToken cancellationToken)
-    {
-        if (isUnwritten)
-        {
-            await file.WriteAsync(bufferStart, buffer.AsMemory(0, bufferCount), cancellationToken).ConfigureAwait(false);
-            length = Math.Max(length, bufferStart + bufferCount);
-            isUnwritten = false;
-            bufferCount = 0;
-        }
     }
 
     private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(isDisposed, this);

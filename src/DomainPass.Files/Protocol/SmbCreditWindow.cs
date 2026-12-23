@@ -44,6 +44,17 @@ internal sealed class SmbCreditWindow
         return await Blocking.WaitFor(waiter.Task, CancellationToken.None).ConfigureAwait(false);
     }
 
+    /// <summary>Like <see cref="TakeAsync"/>, but fails when there is no credit or others wait for it.</summary>
+    public bool TryTake(int wanted, out SmbCredit credit)
+    {
+        lock (sync)
+        {
+            var isFree = closed is null && available > 0 && waiters.Count == 0;
+            credit = isFree ? Take(wanted) : default;
+            return isFree;
+        }
+    }
+
     public void Grant(int credits)
     {
         lock (sync)

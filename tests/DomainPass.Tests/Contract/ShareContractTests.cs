@@ -470,15 +470,17 @@ public sealed class ShareContractTests
     }
 
     [LabTheory]
-    [InlineData(0)]
-    [InlineData(4096)]
-    [InlineData(1_000_000)]
-    public void A_stream_behaves_like_an_array(int bufferSize)
+    [InlineData(0, FileOptions.None, 400_000)]
+    [InlineData(4096, FileOptions.None, 400_000)]
+    [InlineData(4096, FileOptions.None, 5_000_000)]
+    [InlineData(4096, FileOptions.RandomAccess, 400_000)]
+    [InlineData(1_000_000, FileOptions.RandomAccess, 400_000)]
+    public void A_stream_behaves_like_an_array(int bufferSize, FileOptions options, int largest)
     {
         using var folder = CreateFolder();
         var random = new Random(bufferSize);
         var model = new MemoryStream();
-        using (var stream = File.Open(folder["a.bin"], new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.ReadWrite, BufferSize = bufferSize }))
+        using (var stream = File.Open(folder["a.bin"], new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.ReadWrite, BufferSize = bufferSize, Options = options }))
         {
             for (var step = 0; step < 400; step++)
             {
@@ -490,13 +492,13 @@ public sealed class ShareContractTests
                         break;
                     case 1:
                     case 2:
-                        var data = new byte[random.Next(random.Next(2) == 0 ? 100 : 400_000)];
+                        var data = new byte[random.Next(random.Next(2) == 0 ? 100 : largest)];
                         random.NextBytes(data);
                         model.Write(data);
                         stream.Write(data);
                         break;
                     case 3:
-                        var expected = new byte[random.Next(random.Next(2) == 0 ? 100 : 400_000)];
+                        var expected = new byte[random.Next(random.Next(2) == 0 ? 100 : largest)];
                         var actual = new byte[expected.Length];
                         Assert.Equal(model.ReadAtLeast(expected, expected.Length, throwOnEndOfStream: false), stream.ReadAtLeast(actual, actual.Length, throwOnEndOfStream: false));
                         Assert.Equal(expected, actual);
@@ -543,6 +545,65 @@ public sealed class ShareContractTests
         using var reader = File.OpenText(folder["b.txt"]);
         Assert.Equal("line 1", await reader.ReadLineAsync(Cancellation));
         Assert.Equal(new FileInfo(folder["a.txt"]).Length - $"line 0{Environment.NewLine}".Length, new FileInfo(folder["b.txt"]).Length);
+    }
+
+    [LabTheory]
+    [InlineData(1000)]
+    [InlineData(81_920)]
+    [InlineData(7_000_000)]
+    public async Task A_large_file_survives_calls_of_any_size(int size)
+    {
+        using var folder = CreateFolder();
+        var expected = new byte[30_000_001];
+        new Random(size).NextBytes(expected);
+
+        await using (var stream = File.Create(folder["a.bin"]))
+        {
+            foreach (var part in expected.Chunk(size))
+            {
+                await stream.WriteAsync(part, Cancellation);
+            }
+
+            Assert.Equal(expected.Length, stream.Length);
+        }
+
+        using (var stream = File.OpenRead(folder["a.bin"]))
+        {
+            var actual = new byte[expected.Length];
+            var total = 0;
+            while (stream.Read(actual, total, Math.Min(size, actual.Length - total)) is > 0 and var count)
+            {
+                total += count;
+            }
+
+            Assert.Equal(-1, stream.ReadByte());
+            Assert.True(expected.AsSpan().SequenceEqual(actual));
+        }
+
+        File.Copy(folder["a.bin"], folder["b.bin"]);
+        var copy = await File.ReadAllBytesAsync(folder["b.bin"], Cancellation);
+        Assert.True(expected.AsSpan().SequenceEqual(copy));
+    }
+
+    [LabFact]
+    public async Task A_reader_sees_what_others_append()
+    {
+        using var folder = CreateFolder();
+        await using var writer = File.Open(folder["a.log"], FileMode.Create, FileAccess.Write, FileShare.ReadWrite);
+        await using var reader = File.Open(folder["a.log"], FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        var buffer = new byte[100];
+        for (var i = 0; i < 5; i++)
+        {
+            Assert.Equal(0, await reader.ReadAsync(buffer, Cancellation));
+            await writer.WriteAsync(new byte[] { 1, 2, 3 }, Cancellation);
+            await writer.FlushAsync(Cancellation);
+            Assert.Equal(3, await reader.ReadAsync(buffer, Cancellation));
+        }
+
+        reader.Position = 0;
+        var copy = new MemoryStream();
+        await reader.CopyToAsync(copy, Cancellation);
+        Assert.Equal(15, copy.Length);
     }
 
     [LabFact]

@@ -124,6 +124,13 @@ internal sealed class SmbResponse(byte[] buffer, int start, int length) : IDispo
             : throw new SmbProtocolException("The server's response is malformed.");
     }
 
+    /// <summary>Like <see cref="Data"/>, but usable until the response is disposed.</summary>
+    public ReadOnlyMemory<byte> DataMemory(int offset, int count)
+    {
+        _ = Data(offset, count);
+        return buffer.AsMemory(start + offset, count);
+    }
+
     /// <summary>Returns a fixed-size body, or fails when the server sent less.</summary>
     public ReadOnlySpan<byte> FixedBody(int size) =>
         Body.Length >= size ? Body : throw new SmbProtocolException("The server's response is too short.");

@@ -34,6 +34,22 @@ public sealed class SmbCreditWindowTests
     }
 
     [Fact]
+    public async Task Work_that_nobody_waits_for_takes_only_what_is_free()
+    {
+        var window = new SmbCreditWindow();
+        window.Grant(4);
+
+        Assert.True(window.TryTake(3, out var first));
+        Assert.True(window.TryTake(3, out var second));
+        Assert.False(window.TryTake(1, out _));
+        Assert.Equal((new SmbCredit(0, 3), new SmbCredit(3, 2)), (first, second));
+
+        var waiting = window.TakeAsync(1, Cancellation).AsTask();
+        window.Grant(1);
+        Assert.Equal(new SmbCredit(5, 1), await waiting);
+    }
+
+    [Fact]
     public async Task Closing_fails_everyone_who_waits()
     {
         var window = new SmbCreditWindow();
