@@ -23,7 +23,7 @@ services:
       - ${KEYS:?folder with tunnel_key.pub}:/keys:ro
       - keytabs:/keytabs
 
-  # docker compose run --rm --build tests
+  # docker compose run --rm --no-deps --build tests
   tests: &tests
     profiles: [tests]
     build: &tests-build

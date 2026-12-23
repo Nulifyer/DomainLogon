@@ -46,9 +46,9 @@ jobs:
       - name: Start the domain, the file server and SQL Server
         run: docker compose up -d --build --wait
       - name: Run every test
-        run: docker compose run --rm --build tests
+        run: docker compose run --rm --no-deps --build tests
       - name: Run the tests in the plain Alpine image
-        run: docker compose run --rm --build tests-plain
+        run: docker compose run --rm --no-deps --build tests-plain
       - name: Check the sample apps
         run: ./samples/check.sh
       - name: Show the server logs

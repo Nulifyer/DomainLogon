@@ -56,8 +56,8 @@ This lab uses the same subnet as the Samba lab. Stop that one first with `docker
 `KEYS` must be set as above.
 
 ```bash
-docker compose run --rm --build tests         # Alpine, about 8 minutes
-docker compose run --rm --build tests-plain   # plain Alpine image, no SQL
+docker compose run --rm --no-deps --build tests         # Alpine, about 8 minutes
+docker compose run --rm --no-deps --build tests-plain   # plain Alpine image, no SQL
 ./native.sh                                   # on Windows itself, with the keytab and ticket cache from step 5
 ./native.sh -trait- Speed=Slow                # the same without the slow tests
 ```

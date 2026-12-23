@@ -68,7 +68,7 @@ services:
       interval: 3s
       retries: 60
 
-  # docker compose run --rm --build tests
+  # docker compose run --rm --no-deps --build tests
   tests: &tests
     profiles: [tests]
     build: &tests-build
