@@ -20,9 +20,11 @@ All of these were agreed by the user on the date they carry. Evidence for each i
 - 2026-12-22-kdc-transport: Our own `KdcTransport` opens one connection for each request; Kerberos.NET's reuses connections that Windows has closed, waits 10 seconds and reports a cancellation. Evidence: src/DomainPass/KdcTransport.cs. Revisit when: Kerberos.NET checks a pooled connection before using it.
 - 2026-12-22-extended-protection: SQL Server with Extended Protection "Required" is not supported for passed-in accounts, and the README says so; `SspiContextProvider` gets no channel binding. Evidence: reference/findings.md. Revisit when: SqlClient passes it.
 - 2026-12-23-transfer-window: Buffers of file streams follow the network between 256 KiB and `MaxFileBufferSize`, within `MaxTotalFileBufferSize` for all files of a context, confirmed by the user; both are in `KerberosOptions`, and the request size is not a setting (rejected: fixed buffers, which were either slow or large). Evidence: reference/transfer-window.md.
+- 2026-12-23-licence: MIT, chosen by the user, with `nulifyer` as the copyright holder; credits for other people's work stay with the user. Evidence: LICENSE.
+- 2026-12-23-host: The code goes to GitHub, chosen by the user; nothing is pushed until they ask.
 
 ## Open decisions
-- Licence and package credits: the user handles these. No licence file or licence metadata is added.
+- Package name: the user reopened it on 2026-12-23; 2026-12-22-name compared only four. Settle it before the first push.
 
 ## Superseded decisions
 - None.
