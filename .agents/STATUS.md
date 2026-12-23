@@ -2,7 +2,7 @@
 
 ## Project state
 Phase: 6, release
-All three packages are built and pass their tests on Alpine and on Windows, against Samba with SQL Server on Linux, and against Windows Server 2025 with SQL Server on Windows. Nothing is pushed or published.
+All three packages are built and pass their tests on Alpine and on Windows, against Samba with SQL Server on Linux, and against Windows Server 2025 with SQL Server on Windows. The code is on GitHub; no package is published.
 
 ## Current batch
 - None.
