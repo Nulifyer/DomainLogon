@@ -51,7 +51,7 @@
       <FirstLogonCommands>
         <SynchronousCommand wcm:action="add">
           <Order>1</Order>
-          <CommandLine>powershell -ExecutionPolicy Bypass -Command "Get-PSDrive -PSProvider FileSystem | ForEach-Object { $f = $_.Root + 'domainpass\bootstrap.ps1'; if (Test-Path $f) { &amp; $f } }"</CommandLine>
+          <CommandLine>powershell -ExecutionPolicy Bypass -Command "Get-PSDrive -PSProvider FileSystem | ForEach-Object { $f = $_.Root + 'domainlogon\bootstrap.ps1'; if (Test-Path $f) { &amp; $f } }"</CommandLine>
         </SynchronousCommand>
       </FirstLogonCommands>
     </component>

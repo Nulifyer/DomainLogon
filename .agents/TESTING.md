@@ -8,7 +8,7 @@
 
 ## Fast checks
 ```text
-dotnet run --project tests/DomainPass.Tests -c Release     # lab tests skip themselves
+dotnet run --project tests/DomainLogon.Tests -c Release     # lab tests skip themselves
 ```
 
 ## Full checks
@@ -27,7 +27,7 @@ docker compose down -v
 `lab/bench` measures speed, processor time and memory of one scenario in one process. `lab/bench/run.sh` says how to start it, and `-r` adds network delay. Compare with the results in [reference/findings.md](reference/findings.md#throughput-and-memory).
 
 ## Windows check
-[lab/windows/README.md](../lab/windows/README.md) sets up a Windows Server guest and runs the same tests against it from Alpine, and inside it. `WindowsAccountTests` runs only there. On another computer joined to a domain, set `DOMAINPASS_DOMAIN`, `DOMAINPASS_USERNAME` and `DOMAINPASS_PASSWORD` to a normal account other than the one running the tests, then run the fast checks.
+[lab/windows/README.md](../lab/windows/README.md) sets up a Windows Server guest and runs the same tests against it from Alpine, and inside it. `WindowsAccountTests` runs only there. On another computer joined to a domain, set `DOMAINLOGON_DOMAIN`, `DOMAINLOGON_USERNAME` and `DOMAINLOGON_PASSWORD` to a normal account other than the one running the tests, then run the fast checks.
 
 ## Environment
 - Docker or rootless Podman with Compose, and the free subnet 10.89.77.0/24. Only rootless Podman has been tried.

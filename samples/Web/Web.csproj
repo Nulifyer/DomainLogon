@@ -2,8 +2,8 @@
 
   <ItemGroup>
     <!-- In your own app, these two are PackageReferences. -->
-    <ProjectReference Include="..\..\src\DomainPass.Files\DomainPass.Files.csproj" />
-    <ProjectReference Include="..\..\src\DomainPass.Sql\DomainPass.Sql.csproj" />
+    <ProjectReference Include="..\..\src\DomainLogon.Files\DomainLogon.Files.csproj" />
+    <ProjectReference Include="..\..\src\DomainLogon.Sql\DomainLogon.Sql.csproj" />
     <PackageReference Include="SqlLinqer" Version="4.0.0-rc.8" />
     <PackageReference Include="SqlLinqer.Extensions.DependencyInjection" Version="4.0.0-rc.8" />
   </ItemGroup>

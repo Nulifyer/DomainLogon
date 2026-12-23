@@ -1,14 +1,14 @@
-# DomainPass
+# DomainLogon
 
 Use an Active Directory account from .NET apps on Linux, including Alpine containers, without installing krb5 packages. The same code works on Windows.
 
 | Package | Use it for |
 | --- | --- |
-| `DomainPass` | Signing in |
-| `DomainPass.Sql` | SQL Server, through Microsoft.Data.SqlClient |
-| `DomainPass.Files` | Windows file shares and local files, with the methods of `System.IO` |
+| `DomainLogon` | Signing in |
+| `DomainLogon.Sql` | SQL Server, through Microsoft.Data.SqlClient |
+| `DomainLogon.Files` | Windows file shares and local files, with the methods of `System.IO` |
 
-Two complete apps are in [samples](samples): an MVC web app with dependency injection, and a scheduled job in a single C# file.
+Two complete apps are in [samples](https://github.com/Nulifyer/DomainLogon/tree/main/samples): an MVC web app with dependency injection, and a scheduled job in a single C# file.
 
 ## Sign in
 

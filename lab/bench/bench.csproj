@@ -6,7 +6,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\DomainPass.Files\DomainPass.Files.csproj" />
+    <ProjectReference Include="..\..\src\DomainLogon.Files\DomainLogon.Files.csproj" />
   </ItemGroup>
 
 </Project>

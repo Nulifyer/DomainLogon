@@ -11,7 +11,7 @@ All three packages are built and pass their tests on Alpine and on Windows, agai
 - None.
 
 ## Next action
-The user picks the final name, then says when to create the GitHub repository and release 1.0.
+The user adds the Trusted Publishing policy on nuget.org, decides when the repository becomes public, and says when to tag the first release.
 
 ## Blockers
 - None.

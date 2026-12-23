@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Read and write Windows and Samba file shares from Linux, Alpine containers and Windows, with an API like System.IO. No mount, smbclient or krb5 package needed.</Description>
+    <PackageTags>smb;smb3;cifs;file-share;unc;kerberos;active-directory;linux;alpine</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DomainLogon\DomainLogon.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="DomainLogon.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -1,5 +1,5 @@
 # The tests of lab/compose.yaml against a Windows Server guest instead of Samba. See lab/windows/README.md.
-name: domainpass-windows
+name: domainlogon-windows
 
 networks:
   corp:

@@ -1,5 +1,5 @@
-#:project ../../src/DomainPass.Files/DomainPass.Files.csproj
-#:project ../../src/DomainPass.Sql/DomainPass.Sql.csproj
+#:project ../../src/DomainLogon.Files/DomainLogon.Files.csproj
+#:project ../../src/DomainLogon.Sql/DomainLogon.Sql.csproj
 #:package SqlLinqer@4.0.0-rc.8
 #:package Microsoft.Extensions.Configuration.Json@10.0.16
 #:package Microsoft.Extensions.Configuration.EnvironmentVariables@10.0.16
@@ -9,9 +9,9 @@
 using System.Globalization;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
-using DomainPass;
-using DomainPass.Files;
-using DomainPass.Sql;
+using DomainLogon;
+using DomainLogon.Files;
+using DomainLogon.Sql;
 using SqlLinqer;
 using SqlLinqer.Connections;
 using SqlLinqer.Modeling;

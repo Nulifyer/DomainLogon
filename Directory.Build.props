@@ -5,9 +5,12 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>14</LangVersion>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <Version>0.1.0-dev</Version>
+    <Version>0.0.0-dev</Version>
     <Authors>nulifyer</Authors>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/Nulifyer/DomainLogon</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/Nulifyer/DomainLogon</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
     <NuGetAuditMode>all</NuGetAuditMode>
   </PropertyGroup>
 </Project>

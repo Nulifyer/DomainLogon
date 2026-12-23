@@ -16,16 +16,16 @@ This lab uses the same subnet as the Samba lab. Stop that one first with `docker
 
    ```bash
    cd lab/windows
-   WORK=~/domainpass-windows; export KEYS=$WORK/keys
+   WORK=~/domainlogon-windows; export KEYS=$WORK/keys
    mkdir -p $KEYS $WORK/out
    ssh-keygen -q -t ed25519 -N '' -f $KEYS/tunnel_key
    ssh-keygen -q -t ed25519 -N '' -f $KEYS/admin_key
-   docker build -t domainpass-windows-iso iso
+   docker build -t domainlogon-windows-iso iso
    docker run --rm -e PORT=29705 -e TIMEZONE="Eastern Standard Time" -v $WORK/server2025.iso:/source.iso:ro \
-     -v $KEYS:/keys:ro -v $WORK/out:/out domainpass-windows-iso
+     -v $KEYS:/keys:ro -v $WORK/out:/out domainlogon-windows-iso
    ```
 
-3. Start the tunnel, then boot a new virtual machine from `$WORK/out/domainpass-windows.iso`. It needs UEFI, 8 GB of memory, a 64 GB SATA disk and an Intel e1000e network card, because Windows has drivers for those. It wipes the disk.
+3. Start the tunnel, then boot a new virtual machine from `$WORK/out/domainlogon-windows.iso`. It needs UEFI, 8 GB of memory, a 64 GB SATA disk and an Intel e1000e network card, because Windows has drivers for those. It wipes the disk.
 
    ```bash
    docker compose up -d --build

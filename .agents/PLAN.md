@@ -1,7 +1,7 @@
 # Plan
 
 ## Goal
-.NET apps on Linux, including minimal Alpine containers, can use Active Directory accounts for SQL Server and Windows file shares as easily as they can on Windows. Delivered as three NuGet packages: `DomainPass`, `DomainPass.Files` and `DomainPass.Sql`.
+.NET apps on Linux, including minimal Alpine containers, can use Active Directory accounts for SQL Server and Windows file shares as easily as they can on Windows. Delivered as three NuGet packages: `DomainLogon`, `DomainLogon.Files` and `DomainLogon.Sql`.
 
 Request source: user request of 2026-12-22. Confirmed there:
 - File access through "basically the same interface" as `System.IO`: read, write, stream and so on. A wrapping `using` for the Kerberos context is acceptable.

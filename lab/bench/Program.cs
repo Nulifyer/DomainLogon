@@ -4,8 +4,8 @@
 // The folder is a share or, to compare, a local folder, which is then used with plain System.IO speed through the same API.
 using System.Diagnostics;
 using System.Globalization;
-using DomainPass;
-using DomainPass.Files;
+using DomainLogon;
+using DomainLogon.Files;
 
 const int MiB = 1024 * 1024;
 if (args[0] == "relay")

@@ -1,7 +1,7 @@
 using Microsoft.Data.SqlClient;
-using DomainPass;
-using DomainPass.Files;
-using DomainPass.Sql;
+using DomainLogon;
+using DomainLogon.Files;
+using DomainLogon.Sql;
 using SqlLinqer;
 
 var builder = WebApplication.CreateBuilder(args);

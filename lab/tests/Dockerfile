@@ -5,14 +5,14 @@ COPY Directory.Build.props .
 COPY src src
 COPY tests tests
 RUN --mount=type=cache,target=/root/.nuget/packages,sharing=locked \
-    dotnet publish tests/DomainPass.Tests -c Release -o /app
+    dotnet publish tests/DomainLogon.Tests -c Release -o /app
 
 FROM mcr.microsoft.com/dotnet/runtime:10.0-alpine AS plain
 COPY --from=build /app /app
 ENV KERBEROS_LAB=1
-ENTRYPOINT ["dotnet", "/app/DomainPass.Tests.dll"]
+ENTRYPOINT ["dotnet", "/app/DomainLogon.Tests.dll"]
 
 FROM mcr.microsoft.com/dotnet/runtime:10.0-alpine-extra AS extra
 COPY --from=build /app /app
 ENV KERBEROS_LAB=1
-ENTRYPOINT ["dotnet", "/app/DomainPass.Tests.dll"]
+ENTRYPOINT ["dotnet", "/app/DomainLogon.Tests.dll"]

@@ -33,18 +33,18 @@ The rule: keep the credential source, not the ticket.
 
 ## Packages
 
-**DomainPass** owns credentials, domain controller discovery, tickets and renewal.
+**DomainLogon** owns credentials, domain controller discovery, tickets and renewal.
 - Kerberos.NET stays internal: no public type exposes it, so it can be replaced.
 - Discovery uses DNS SRV records through a small built-in resolver. An explicit KDC list overrides it.
 - AES only by default. RC4 needs an explicit option.
 - Errors say what to fix: unknown SPN, clock skew, wrong password, expired password, no domain controller found.
 
-**DomainPass.Sql** owns one SSPI provider for each context and server, so pooling works.
+**DomainLogon.Sql** owns one SSPI provider for each context and server, so pooling works.
 - `OpenAsync` fetches the ticket first, because SqlClient's callback is synchronous.
 - It checks for ICU up front, and the error names the image to use.
 - It never turns on `TrustServerCertificate`.
 
-**DomainPass.Files** owns the SMB 3 client and the file API.
+**DomainLogon.Files** owns the SMB 3 client and the file API.
 - Dialects 3.0, 3.0.2 and 3.1.1. Signing always, encryption when the server or the share requires it.
 - One TCP connection and session for each server and identity, shared by concurrent requests and closed when idle.
 - On session expiry: reauthenticate the same session, then retry the refused request once.

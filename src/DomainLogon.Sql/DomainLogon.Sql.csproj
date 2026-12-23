@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Connect to SQL Server with an Active Directory account from Linux, Alpine containers and Windows, without krb5 packages.</Description>
+    <PackageTags>sql-server;sqlclient;kerberos;active-directory;integrated-security;linux;alpine</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="8.0.0" />
+    <!-- SqlClient 8.0.0 asks for 10.0.15, which has a known vulnerability (GHSA-jhxf-6qff-p2jg). -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+    <ProjectReference Include="..\DomainLogon\DomainLogon.csproj" />
+  </ItemGroup>
+
+</Project>
