@@ -1,6 +1,6 @@
 # Decisions
 
-All of these were agreed by the user on 2026-12-22. Evidence for each is in `reference/findings.md`.
+All of these were agreed by the user on the date they carry. Evidence for each is in `reference/findings.md`.
 
 ## Binding decisions
 - 2026-12-22-libraries: Kerberos.NET inside the core and Microsoft.Data.SqlClient for SQL, with our own SMB client; the only existing C# SMB client is synchronous and does not handle expired sessions (rejected: SMBLibrary, writing Kerberos or TDS ourselves). Evidence: reference/findings.md.
@@ -12,13 +12,14 @@ All of these were agreed by the user on 2026-12-22. Evidence for each is in `ref
 - 2026-12-22-framework: `net10.0` only, confirmed by the user: container apps choose their runtime, and later .NET versions load it (rejected for now: `net8.0`, `netstandard2.0`, and `net11.0`, which would add nothing). Evidence: reference/findings.md. Revisit when: an app that cannot move to .NET 10 needs the packages, or we want an API that only a later version has.
 - 2026-12-22-delivery: Local git repository, one or more commits per verified phase, nothing pushed or published until the user asks. Evidence: PLAN.md.
 - 2026-12-22-smb-signing: Shares are signed with AES-CMAC only, never AES-GMAC, which Samba refuses; every SMB 3 server supports CMAC. Evidence: reference/findings.md.
-- 2026-12-22-sync-calls: Synchronous calls block at each wait on the caller's own thread (`Blocking`) and each connection has a receive thread; blocking on async code starved the thread pool under 1500 parallel writes. Evidence: src/DomainPass/Blocking.cs.
+- 2026-12-22-sync-calls: Synchronous calls block at each wait on the caller's own thread (`Blocking`), and each connection has one thread that receives and one that sends. Callers share no lock across a wait: an asynchronous caller that got one needed a free thread while synchronous callers held them all, and 256 downloads of 1 MiB took 33 seconds. Whoever grants credit also starts the waiting request. Evidence: src/DomainPass/Blocking.cs, reference/transfer-window.md.
 - 2026-12-22-dfs-delete: A recursive delete stops at a DFS link instead of emptying the share behind it. Evidence: tests/DomainPass.Tests/Lab/DfsTests.cs.
 - 2026-12-22-name: The packages are `DomainPass`, `DomainPass.Sql` and `DomainPass.Files`, and the file types start with `Domain`, confirmed by the user; the name says what callers get, and the file types also open local paths (rejected: Nulifyer.Kerberos.*, Kerbridge, Domainless, DomainLinqer). Evidence: README.md.
 - 2026-12-22-local-identity: On Windows our file types open local paths as the context's account by default, and plain `File` stays the process account; `LocalFilesAsProcess` turns it off, confirmed by the user (rejected: falling back to the process account when Windows refuses the logon). Evidence: src/DomainPass/WindowsLogon.cs.
 - 2026-12-22-account-name-type: Password sign-in sends the account as an enterprise name (`NT_ENTERPRISE`); Kerberos.NET adds the domain to the name, and Windows answers "unknown account" for any other type, while Samba accepts it. Evidence: reference/findings.md.
 - 2026-12-22-kdc-transport: Our own `KdcTransport` opens one connection for each request; Kerberos.NET's reuses connections that Windows has closed, waits 10 seconds and reports a cancellation. Evidence: src/DomainPass/KdcTransport.cs. Revisit when: Kerberos.NET checks a pooled connection before using it.
 - 2026-12-22-extended-protection: SQL Server with Extended Protection "Required" is not supported for passed-in accounts, and the README says so; `SspiContextProvider` gets no channel binding. Evidence: reference/findings.md. Revisit when: SqlClient passes it.
+- 2026-12-23-transfer-window: Buffers of file streams follow the network between 256 KiB and `MaxFileBufferSize`, within `MaxTotalFileBufferSize` for all files of a context, confirmed by the user; both are in `KerberosOptions`, and the request size is not a setting (rejected: fixed buffers, which were either slow or large). Evidence: reference/transfer-window.md.
 
 ## Open decisions
 - Licence and package credits: the user handles these. No licence file or licence metadata is added.

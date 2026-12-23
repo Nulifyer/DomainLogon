@@ -33,6 +33,7 @@ docker compose down -v
 - Docker or rootless Podman with Compose, and the free subnet 10.89.77.0/24. Only rootless Podman has been tried.
 - Samba's KDC refuses tickets with under two minutes left, so expiry tests need at least 150 seconds.
 - The Samba lab and the Windows lab use the same subnet, so run one at a time.
+- When a run does not end, add `-longRunning 60` to the runner arguments. It names the tests that take longer. The way to the Windows guest is slower than to Samba, which showed a loop that Samba hid.
 - Start from `down -v` before closing a phase. Files left on the shares have hidden a broken test before.
 - The host may have a newer .NET than 10. New members of `System.IO.File` then fail `DomainFilesTests` until they are offered or listed as not offered.
 

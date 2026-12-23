@@ -42,4 +42,4 @@ Phases 0 to 5 are done: feasibility, core and SQL, the SMB client, the `System.I
 6. Release 1.0. Starts when the user asks for it.
 
 ## Open planning questions
-- Whether to build the transfer window in reference/transfer-window.md before 1.0. It fixes the memory of parallel downloads and the speed of streams and uploads on slower networks.
+- None.

@@ -1,6 +1,6 @@
-# Transfer window (proposed, not built)
+# Transfer window
 
-How much a stream asks for or sends before it waits for an answer. Today this is fixed: 256 KiB for stream calls, 8 x 1 MiB inside a large call, 2 x 4 MiB for `CopyToAsync`. The proposal replaces all three with one rule. A prototype was measured on 2026-12-22 on top of commit bc01418; it has no tests.
+How much a stream asks for or sends before it waits for an answer. Code: `Protocol/TransferWindow.cs`, `SmbReadAhead.cs` and `SmbWriteBehind.cs`. Built and measured on 2026-12-23. Before, this was fixed: 256 KiB for stream calls, 8 x 1 MiB inside a large call, 2 x 4 MiB for `CopyToAsync`.
 
 ## Rule
 
@@ -20,6 +20,7 @@ How much a stream asks for or sends before it waits for an answer. Today this is
 - A failed write appears at a later write, `Flush` or `Dispose`. This already happens with today's 256 KiB buffer; the window makes the amount larger. `Flush` waits for every answer.
 - After a failed write the stream stays failed. Later blocks may already be in the file, so it can have a gap. `File.Copy` deletes the file.
 - Keep written data until it is answered: an expired session needs it again.
+- A cancelled read stays on its way for the next call, and a call that has some data returns it. Otherwise a caller with short timeouts never finishes on a slow network. In a file that others may write to, the read is asked for again.
 - Read responses go to the caller without a second buffer.
 
 ## Request size against requests in flight
@@ -34,22 +35,43 @@ Signed, MB/s, one stream. The product decides; above 256 KiB the request size ha
 | 1 MiB, 10 ms | 79 | 158 | 301 | 510 | 615 | 607 |
 | 8 MiB, 10 ms | 247 | 424 | 455 | | | |
 
-## Prototype
+## Results
 
-Median of 3 in MB/s. "Now" is from findings.md, with 1 GB files; the prototype used 512 MiB files, or 1 GiB when encrypted.
+Old (commit bc01418) against new, signed unless noted. Median of 3 runs in MB/s, old and new alternating. The files were 512 MiB, or 1 GiB when encrypted.
 
-| Work | No delay, now | Prototype | 1 ms, now | Prototype | 10 ms, now | Prototype | Encrypted, now | Prototype |
+| Work | No delay, old | New | 1 ms, old | New | 10 ms, old | New | Encrypted, old | New |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `File.Copy` to the share | 373 | 635 | 145 | 586 | 24 | 576 | 768 | 1140 |
-| `File.Copy` from the share | 675 | 653 | 553 | 605 | 228 | 584 | 1737 | 1498 |
-| 80 KB writes | 368 | 670 | 145 | 602 | 23 | 621 | 857 | 1462 |
-| 80 KB reads | 423 | 666 | 155 | 615 | 24 | 592 | 1014 | 1730 |
-| 16 MiB writes | 776 | 687 | 714 | 587 | 412 | 617 | 1870 | |
-| 16 MiB reads | 764 | 680 | 707 | 607 | 394 | 610 | 2046 | |
+| `File.Copy` to the share | 347 | 738 | 146 | 701 | 24 | 631 | 706 | 1963 |
+| `File.Copy` from the share | 653 | 716 | 515 | 653 | 244 | 583 | 1619 | 1658 |
+| 80 KB writes | 380 | 765 | 143 | 706 | 23 | 698 | 778 | 1801 |
+| 80 KB reads | 408 | 726 | 152 | 653 | 24 | 597 | 1028 | 1781 |
+| 16 MiB writes | 745 | 756 | 663 | 681 | 449 | 650 | 1884 | 1988 |
+| 16 MiB reads | 763 | 752 | 708 | 691 | 425 | 655 | 1989 | 1646 |
 
-Memory added by slow receivers (10 MB/s each) with `CopyToAsync`: 64 at once 574 MiB now, 79 with the prototype; 128 at once 1095 now, 63 with the prototype. In a 128 MB container, 16 at once ends with "Out of memory" now; the prototype did 128. One upload at 10 ms added up to 34 MiB.
+| Many at once, no delay | Speed, old | New | MiB added, old | New |
+| --- | --- | --- | --- | --- |
+| 64 receivers of 10 MB/s, `CopyToAsync` | 467 | 627 | 574 | 87 |
+| 128 receivers of 10 MB/s, `CopyToAsync` | 276 | 737 | 1115 | 53 |
+| 64 receivers of 10 MB/s, 64 KiB reads | 516 | 639 | 45 | 87 |
+| 256 downloads of 1 MiB | 8 | 624 | 292 | 79 |
+| 64, 128, 256 uploads with `File.Copy` | 760, 774, 694 | 773, 744, 709 | 51, 93, 175 | 96, 179, 345 |
+| 32 uploads with 4 MiB writes | 780 | 750 | 412 | 177 |
+| 32 downloads with 4 MiB reads | 741 | 710 | 161 | 141 |
+| 1500 synchronous writers and readers | 284 | 292 | 65 | 84 |
 
-Upper limit against speed at 10 ms, upload and download: 1 MiB 88 and 90, 2 MiB 149 and 156, 4 MiB 267 and 292, 8 MiB 479 and 500, 16 MiB 628 and 561, 32 MiB 636 and 569.
+- The gain for 128 receivers and 256 downloads is mostly from commit 2ee1bb1, which removed a stall between synchronous and asynchronous callers. See the decision `sync-calls`.
+- Large transfers use more processor time, up to 1.7 times as much for the same speed.
+- Encrypted reads into 16 MiB buffers are 17 % slower than before.
+- In a container with 128 MB, 128 slow downloads at once worked (old: out of memory at 16). For uploads the limit stayed the same: 64 at once worked, 128 did not.
+
+## Memory
+
+- Data to write goes straight into the request that carries it (`SmbWriteBlock`), which is signed in place. Before that, a signed copy waited beside the data, and 64 and 256 uploads added 156 and 593 MiB instead of 96 and 345.
+- Encrypting goes into a second pooled buffer only while the sending thread works on it. The plain request must stay, because an expired session needs it again.
+- Every upload keeps 1 MiB on its way, even when many share the connection. A smaller share by the number of open files was left out: it would slow the one busy stream of a program that keeps many files open. `MaxTotalFileBufferSize` lowers it.
+- Small objects are left to .NET: a 4 KiB read makes about 2.7 KB of them, all short-lived. Pooled async state (`PoolingAsyncValueTaskMethodBuilder`) was not tried, because it cannot lower the memory in use.
+
+Upper limit against speed at 10 ms, upload and download, measured with a prototype: 1 MiB 88 and 90, 2 MiB 149 and 156, 4 MiB 267 and 292, 8 MiB 479 and 500, 16 MiB 628 and 561, 32 MiB 636 and 569.
 
 Tried and rejected:
 - The rule with a lower limit of 256 KiB for everyone: with no delay it fell to 1 request in flight, and encrypted copies from the share to 758 MB/s.
