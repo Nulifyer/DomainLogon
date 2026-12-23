@@ -68,6 +68,10 @@ jobs:
             dotnet pack "src/$project" -c Release --output artifacts \
               -p:Version="$RELEASE_VERSION" -p:ContinuousIntegrationBuild=true
           done
+          for package in DomainLogon.Files DomainLogon.Sql; do
+            unzip -p "artifacts/$package.$RELEASE_VERSION.nupkg" "$package.nuspec" \
+              | grep -F "<dependency id=\"DomainLogon\" version=\"[$RELEASE_VERSION]\""
+          done
 
       - name: Save packages
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

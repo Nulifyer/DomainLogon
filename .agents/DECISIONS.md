@@ -22,6 +22,7 @@ All of these were agreed by the user on the date they carry. Evidence for each i
 - 2026-12-23-transfer-window: Buffers of file streams follow the network between 256 KiB and `MaxFileBufferSize`, within `MaxTotalFileBufferSize` for all files of a context, confirmed by the user; both are in `KerberosOptions`, and the request size is not a setting (rejected: fixed buffers, which were either slow or large). Evidence: reference/transfer-window.md.
 - 2026-12-23-licence: MIT, chosen by the user, with `nulifyer` as the copyright holder; credits for other people's work stay with the user. Evidence: LICENSE.
 - 2026-12-23-release: The code is at github.com/Nulifyer/DomainLogon. A pushed `v*` tag tests that commit, including the Samba lab, and publishes the three packages with the tag's version, as in the user's SqlLinqer; nuget.org trusts the workflow file by name, so there is no stored key. Evidence: .github/workflows/publish-nuget.yml.
+- 2026-12-23-same-version: `DomainLogon.Sql` and `DomainLogon.Files` require exactly their own version of `DomainLogon`, chosen by the user, because they use its internal members. Evidence: src/Directory.Build.targets. Revisit when: the packages stop using each other's internals.
 
 ## Open decisions
 - None.

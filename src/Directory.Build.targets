@@ -1,0 +1,11 @@
+<Project>
+  <!-- The packages use each other's internal members, so an app must have the same version of each. NuGet has no
+       setting for this. The target name belongs to the SDK; publish-nuget.yml checks the result. -->
+  <Target Name="RequireSameVersionOfOwnPackages" AfterTargets="_GetProjectReferenceVersions">
+    <ItemGroup>
+      <_ProjectReferencesWithVersions>
+        <ProjectVersion>[%(ProjectVersion)]</ProjectVersion>
+      </_ProjectReferencesWithVersions>
+    </ItemGroup>
+  </Target>
+</Project>

@@ -11,7 +11,7 @@ All three packages are built and pass their tests on Alpine and on Windows, agai
 - None.
 
 ## Next action
-The user adds the Trusted Publishing policy on nuget.org, decides when the repository becomes public, and says when to tag the first release.
+Publish `v1.0.0-rc.1`: the user adds the Trusted Publishing policy on nuget.org, then the publish job runs. After trying the release candidate, the user says when to tag `v1.0.0`.
 
 ## Blockers
 - None.
