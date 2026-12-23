@@ -58,7 +58,7 @@ This lab uses the same subnet as the Samba lab. Stop that one first with `docker
 ```bash
 docker compose run --rm --build tests         # Alpine, about 8 minutes
 docker compose run --rm --build tests-plain   # plain Alpine image, no SQL
-./native.sh                                   # on Windows itself
+./native.sh                                   # on Windows itself, with the keytab and ticket cache from step 5
 ./native.sh -trait- Speed=Slow                # the same without the slow tests
 ```
 
@@ -73,4 +73,4 @@ Shut the guest down from inside. It ignores the power button while nobody is sig
 docker compose down -v
 ```
 
-To use it again, start the tunnel and the guest, then make the keytab again. The guest needs the keys but not the ISO. When you no longer need it, delete the virtual machine and the work folder.
+To use it again, start the tunnel and the guest, wait until SQL Server runs as well (`(Get-Service MSSQLSERVER).Status`), then make the keytab again. The guest needs the keys but not the ISO. When you no longer need it, delete the virtual machine and the work folder.
