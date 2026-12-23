@@ -1,0 +1,56 @@
+name: Validate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  local:
+    name: Unit tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: 10.0.x
+      # Restoring fails on packages with known vulnerabilities (NuGetAuditMode in Directory.Build.props).
+      - name: Run the tests that need no domain
+        run: dotnet run --project tests/DomainLogon.Tests -c Release -- -noColor
+      - name: Verify formatting
+        if: runner.os == 'Linux'
+        run: dotnet format DomainLogon.slnx --verify-no-changes
+
+  lab:
+    name: Active Directory, file share and SQL Server tests on Alpine
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: lab
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start the domain, the file server and SQL Server
+        run: docker compose up -d --build --wait
+      - name: Run every test
+        run: docker compose run --rm --build tests
+      - name: Run the tests in the plain Alpine image
+        run: docker compose run --rm --build tests-plain
+      - name: Check the sample apps
+        run: ./samples/check.sh
+      - name: Show the server logs
+        if: failure()
+        run: docker compose logs --tail 200

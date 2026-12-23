@@ -1,0 +1,113 @@
+# Pushing a tag such as v1.0.0 or v1.0.0-rc.1 tests that commit and publishes the packages with that version.
+# nuget.org needs a Trusted Publishing policy for this repository and this file name.
+name: Publish NuGet packages
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nuget-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Check the version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Read the version from the tag
+        id: version
+        shell: python
+        run: |
+          import os
+          import re
+
+          number = r"(?:0|[1-9][0-9]*)"
+          identifier = r"(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+          match = re.fullmatch(
+              rf"v({number}\.{number}\.{number}(?:-{identifier}(?:\.{identifier})*)?)",
+              os.environ["GITHUB_REF_NAME"],
+          )
+          if not match:
+              raise SystemExit("Release tags must use vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-prerelease, without build metadata.")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"version={match[1]}\n")
+          print(f"Publishing DomainLogon {match[1]}")
+
+  validate:
+    needs: version
+    uses: ./.github/workflows/validate.yml
+
+  build:
+    name: Pack
+    needs: [version, validate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Pack release
+        env:
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          for project in DomainLogon DomainLogon.Files DomainLogon.Sql; do
+            dotnet pack "src/$project" -c Release --output artifacts \
+              -p:Version="$RELEASE_VERSION" -p:ContinuousIntegrationBuild=true
+          done
+
+      - name: Save packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nuget-${{ needs.version.outputs.version }}
+          path: artifacts/*.nupkg
+          if-no-files-found: error
+
+  publish:
+    name: Publish to nuget.org
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Download the packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nuget-${{ needs.version.outputs.version }}
+          path: artifacts
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Log in to NuGet with Trusted Publishing
+        id: login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: ${{ vars.NUGET_USER || 'Nulifyer' }}
+
+      - name: Push packages
+        env:
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          for package in DomainLogon DomainLogon.Files DomainLogon.Sql; do
+            dotnet nuget push "artifacts/$package.$RELEASE_VERSION.nupkg" \
+              --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+          done
