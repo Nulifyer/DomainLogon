@@ -3,13 +3,16 @@ using System.Buffers.Binary;
 
 namespace DomainPass.Files.Protocol;
 
-/// <summary>A request in a pooled buffer, with room in front for the length prefix and the encryption header.</summary>
+/// <summary>
+/// A request in a pooled buffer, with room in front for the length prefix. The buffer goes back when everyone who holds the request
+/// has disposed it: whoever made it, and the sending thread.
+/// </summary>
 internal sealed class SmbRequest : IDisposable
 {
     public const int HeaderLength = 64;
-    private const int LengthPrefix = 4;
-    private const int Prefix = LengthPrefix + SmbSealer.HeaderLength;
-    private readonly int length;
+    private const int Prefix = 4;
+    private int length;
+    private int holders = 1;
     private byte[]? buffer;
 
     /// <param name="command">What to ask for.</param>
@@ -39,6 +42,15 @@ internal sealed class SmbRequest : IDisposable
 
     private byte[] Buffer => buffer ?? throw new ObjectDisposedException(nameof(SmbRequest));
 
+    /// <summary>Keeps the buffer for one more holder.</summary>
+    public void Hold() => Interlocked.Increment(ref holders);
+
+    /// <summary>Makes the body shorter than it was made for.</summary>
+    public void SetBodyLength(int bodyLength) => length = HeaderLength + bodyLength;
+
+    /// <summary>Returns a part of the body, also one that is not sent.</summary>
+    public Memory<byte> GetBody(int start, int count) => Buffer.AsMemory(Prefix + HeaderLength + start, count);
+
     public void WriteHeader(SmbCredit credit, int creditRequest, ulong sessionId, uint treeId, ulong asyncId)
     {
         var header = Message;
@@ -56,6 +68,8 @@ internal sealed class SmbRequest : IDisposable
         }
 
         BinaryPrimitives.WriteUInt64LittleEndian(header[40..], sessionId);
+        // A request that is sent again has its old signature here.
+        header.Slice(48, SmbSigner.SignatureLength).Clear();
     }
 
     public void Sign(SmbSigner signer)
@@ -66,21 +80,28 @@ internal sealed class SmbRequest : IDisposable
         signature.CopyTo(Message[48..]);
     }
 
-    /// <summary>Returns the bytes to send. After encrypting, the message can no longer be read.</summary>
-    public ReadOnlyMemory<byte> Finish(SmbSealer? sealer, ulong sessionId)
+    /// <summary>Returns the bytes to send.</summary>
+    public ReadOnlySpan<byte> GetPacket()
     {
-        var start = sealer is null ? Prefix - LengthPrefix : 0;
-        var size = Prefix + length - start;
-        sealer?.Seal(Buffer.AsSpan(LengthPrefix, SmbSealer.HeaderLength + length), sessionId);
-        BinaryPrimitives.WriteInt32BigEndian(Buffer.AsSpan(start), size - LengthPrefix);
-        return Buffer.AsMemory(start, size);
+        BinaryPrimitives.WriteInt32BigEndian(Buffer, length);
+        return Buffer.AsSpan(0, Prefix + length);
+    }
+
+    /// <summary>Returns the bytes to send, encrypted, in a pooled buffer that the caller gives back. The request stays readable.</summary>
+    public byte[] GetPacket(SmbSealer sealer, ulong sessionId, out int size)
+    {
+        size = Prefix + SmbSealer.HeaderLength + length;
+        var packet = ArrayPool<byte>.Shared.Rent(size);
+        BinaryPrimitives.WriteInt32BigEndian(packet, size - Prefix);
+        sealer.Seal(Message, packet.AsSpan(Prefix, size - Prefix), sessionId);
+        return packet;
     }
 
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref buffer, null) is { } rented)
+        if (Interlocked.Decrement(ref holders) == 0)
         {
-            ArrayPool<byte>.Shared.Return(rented);
+            ArrayPool<byte>.Shared.Return(Interlocked.Exchange(ref buffer, null)!);
         }
     }
 }

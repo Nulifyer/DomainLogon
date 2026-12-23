@@ -61,14 +61,16 @@ public sealed class SmbCryptoTests
         using var sealer = new SmbSealer(cipher, key);
         using var opener = new SmbSealer(cipher, key);
         var packet = new byte[SmbSealer.HeaderLength + 100];
-        packet[^1] = 42;
+        var message = new byte[100];
+        message[^1] = 42;
 
-        sealer.Seal(packet, sessionId: 7);
+        sealer.Seal(message, packet, sessionId: 7);
         var changed = packet.ToArray();
         changed[^1] ^= 1;
+        Assert.False(packet.AsSpan(SmbSealer.HeaderLength).SequenceEqual(message));
         opener.Open(packet);
 
-        Assert.Equal(42, packet[^1]);
+        Assert.Equal(message, packet[SmbSealer.HeaderLength..]);
         Assert.ThrowsAny<System.Security.Cryptography.CryptographicException>(() => opener.Open(changed));
     }
 

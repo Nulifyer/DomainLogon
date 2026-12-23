@@ -73,7 +73,7 @@ public sealed class SmbCreditWindowTests
         {
             used.Add((credit, Environment.CurrentManagedThreadId));
             return credit;
-        }, Cancellation)).ToList();
+        }, Cancellation).AsTask()).ToList();
 
         window.Grant(4);
 
@@ -84,5 +84,5 @@ public sealed class SmbCreditWindowTests
     }
 
     private static Task<SmbCredit> TakeAsync(SmbCreditWindow window, int wanted, CancellationToken cancellationToken) =>
-        window.TakeAsync(wanted, static credit => credit, cancellationToken);
+        window.TakeAsync(wanted, static credit => credit, cancellationToken).AsTask();
 }

@@ -27,10 +27,9 @@ internal sealed class SmbCreditWindow
     /// after the wait instead, callers that wait for a free thread would hold credit that everyone else needs.
     /// </param>
     /// <param name="cancellationToken">Gives up the wait. It has no effect once the credit is in use.</param>
-    public async Task<T> TakeAsync<T>(int wanted, Func<SmbCredit, T> use, CancellationToken cancellationToken)
+    public ValueTask<T> TakeAsync<T>(int wanted, Func<SmbCredit, T> use, CancellationToken cancellationToken)
     {
         SmbCredit credit;
-        Waiter<T>? waiter = null;
         lock (sync)
         {
             if (closed is not null)
@@ -38,36 +37,17 @@ internal sealed class SmbCreditWindow
                 throw new IOException(closed.Message, closed);
             }
 
-            if (available > 0 && waiters.Count == 0)
+            if (available <= 0 || waiters.Count > 0)
             {
-                credit = Take(wanted);
-            }
-            else
-            {
-                credit = default;
-                waiter = new(wanted, use);
+                var waiter = new Waiter<T>(wanted, use);
                 waiters.AddLast(waiter);
-            }
-        }
-
-        if (waiter is null)
-        {
-            return use(credit);
-        }
-
-        await using var registration = cancellationToken.UnsafeRegister((_, token) =>
-        {
-            lock (sync)
-            {
-                if (!waiters.Remove(waiter))
-                {
-                    return;
-                }
+                return WaitAsync(waiter, cancellationToken);
             }
 
-            waiter.Completion.TrySetCanceled(token);
-        }, null).ConfigureAwait(false);
-        return await Blocking.WaitFor(waiter.Completion.Task, CancellationToken.None).ConfigureAwait(false);
+            credit = Take(wanted);
+        }
+
+        return new(use(credit));
     }
 
     /// <summary>Takes credit only when there is some and nobody waits for it. It must be used like that of <see cref="TakeAsync"/>.</summary>
@@ -120,6 +100,23 @@ internal sealed class SmbCreditWindow
 
             waiters.Clear();
         }
+    }
+
+    private async ValueTask<T> WaitAsync<T>(Waiter<T> waiter, CancellationToken cancellationToken)
+    {
+        await using var registration = cancellationToken.UnsafeRegister((_, token) =>
+        {
+            lock (sync)
+            {
+                if (!waiters.Remove(waiter))
+                {
+                    return;
+                }
+            }
+
+            waiter.Completion.TrySetCanceled(token);
+        }, null).ConfigureAwait(false);
+        return await Blocking.WaitFor(waiter.Completion.Task, CancellationToken.None).ConfigureAwait(false);
     }
 
     private SmbCredit Take(int wanted)

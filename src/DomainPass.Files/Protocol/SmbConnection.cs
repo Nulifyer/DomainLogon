@@ -154,7 +154,7 @@ internal sealed class SmbConnection : IAsyncDisposable
     }
 
     /// <summary>Sends a request without waiting for its answer. The caller must pass it to <see cref="FinishAsync"/> or <see cref="Abandon"/>.</summary>
-    public async Task<SmbSentRequest> StartAsync(Func<SmbCredit, SmbRequest> build, int wantedCredit, SmbTree? tree, CancellationToken cancellationToken)
+    public async ValueTask<SmbSentRequest> StartAsync(Func<SmbCredit, SmbRequest> build, int wantedCredit, SmbTree? tree, CancellationToken cancellationToken)
     {
         if (DateTimeOffset.UtcNow >= renewAt)
         {
@@ -507,13 +507,13 @@ internal sealed class SmbConnection : IAsyncDisposable
     private async Task<SmbTree> ConnectTreeAsync(string share)
     {
         var name = $@"\\{Server}\{share}";
-        var path = Encoding.Unicode.GetBytes(name);
+        var length = Encoding.Unicode.GetByteCount(name);
         using var response = await SendAsync(_ =>
         {
-            var request = new SmbRequest(SmbCommand.TreeConnect, 9, 8 + path.Length);
+            var request = new SmbRequest(SmbCommand.TreeConnect, 9, 8 + length);
             BinaryPrimitives.WriteUInt16LittleEndian(request.Body[4..], SmbRequest.HeaderLength + 8);
-            BinaryPrimitives.WriteUInt16LittleEndian(request.Body[6..], (ushort)path.Length);
-            path.CopyTo(request.Body[8..]);
+            BinaryPrimitives.WriteUInt16LittleEndian(request.Body[6..], (ushort)length);
+            Encoding.Unicode.GetBytes(name, request.Body[8..]);
             return request;
         }, 1, null, null, CancellationToken.None).ConfigureAwait(false);
         SmbError.ThrowIfFailed(response.Status, name);
@@ -745,13 +745,22 @@ internal sealed class SmbConnection : IAsyncDisposable
             request.Sign(keys!.Outgoing);
         }
 
-        var packet = request.Finish(entry.IsEncrypted ? keys!.Sealer : null, sessionId);
         if (!isCancel)
         {
             entry.MarkSent();
         }
 
-        stream.Write(packet.Span);
+        if (entry.IsEncrypted)
+        {
+            var packet = request.GetPacket(keys!.Sealer!, sessionId, out var size);
+            stream.Write(packet, 0, size);
+            ArrayPool<byte>.Shared.Return(packet);
+        }
+        else
+        {
+            stream.Write(request.GetPacket());
+        }
+
         MarkUsed();
     }
 

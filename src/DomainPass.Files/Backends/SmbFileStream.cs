@@ -142,8 +142,18 @@ internal sealed class SmbFileStream : Stream
 
         do
         {
-            // What others write must not be missed, so data is fetched early only when the file is closed to other writers.
-            var data = await reader.GetAsync(position + read, length, canReadAhead: !isShared, cancellationToken).ConfigureAwait(false);
+            ReadOnlyMemory<byte> data;
+            try
+            {
+                // What others write must not be missed, so data is fetched early only when the file is closed to other writers.
+                data = await reader.GetAsync(position + read, length, canReadAhead: !isShared, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (read > 0)
+            {
+                // The caller gets what is there. Otherwise a caller that tries again after short waits might never get further.
+                break;
+            }
+
             if (data.Length == 0)
             {
                 break;

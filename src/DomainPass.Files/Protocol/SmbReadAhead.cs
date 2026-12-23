@@ -11,6 +11,7 @@ namespace DomainPass.Files.Protocol;
 internal sealed class SmbReadAhead(SmbOpenFile file, TransferWindow? window, int requestSize) : IDisposable
 {
     private readonly Queue<SmbSentTransfer> sent = new();
+    private SmbSentTransfer? current;
     private long inFlight;
     private long sentEnd;
     private SmbData part;
@@ -30,7 +31,7 @@ internal sealed class SmbReadAhead(SmbOpenFile file, TransferWindow? window, int
     /// <param name="position">Where to read.</param>
     /// <param name="end">Where the file is expected to end. Nothing after it is asked for in advance.</param>
     /// <param name="canReadAhead">Whether to ask for more than this call needs.</param>
-    /// <param name="cancellationToken">Cancels the wait. What is missing is then asked for again.</param>
+    /// <param name="cancellationToken">Stops the wait. The data stays on its way for the next call, so repeated short waits get there too.</param>
     public async ValueTask<ReadOnlyMemory<byte>> GetAsync(long position, long end, bool canReadAhead, CancellationToken cancellationToken)
     {
         if (TryGet(position, out var held))
@@ -48,32 +49,45 @@ internal sealed class SmbReadAhead(SmbOpenFile file, TransferWindow? window, int
 
         ReleasePart();
         var ahead = canReadAhead && isSequential ? window : null;
-        if (!sent.TryPeek(out var next) || next.Start != position)
+        if (current is null)
         {
-            // Nothing is on its way for this place: it is the first one, or an earlier answer was short, failed or cancelled.
-            var limit = next?.Start ?? (position < end ? end : long.MaxValue);
-            var isLast = next is null;
-            next = await file.StartReadAsync(position, (int)Math.Min(ahead?.RequestSize ?? requestSize, limit - position), cancellationToken).ConfigureAwait(false);
-            sentEnd = isLast ? next.End : sentEnd;
-            inFlight += next.End - next.Start;
-        }
-        else
-        {
-            sent.Dequeue();
+            if (sent.TryPeek(out var next) && next.Start == position)
+            {
+                current = sent.Dequeue();
+            }
+            else
+            {
+                // Nothing is on its way for this place: it is the first one, or an earlier answer was short or failed.
+                var limit = next?.Start ?? (position < end ? end : long.MaxValue);
+                current = await file.StartReadAsync(position, (int)Math.Min(ahead?.RequestSize ?? requestSize, limit - position), cancellationToken).ConfigureAwait(false);
+                sentEnd = next is null ? current.End : sentEnd;
+                inFlight += current.End - current.Start;
+            }
         }
 
-        long waited;
+        Fill(ahead, end);
+        var start = Stopwatch.GetTimestamp();
+        try
+        {
+            await file.Connection.WaitAsync(current.Request, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!canReadAhead)
+        {
+            // Others may write to the file until the next call, which must see it.
+            Clear();
+            throw;
+        }
+
+        var waited = Stopwatch.GetTimestamp() - start;
         SmbData data;
         try
         {
-            Fill(ahead, end);
-            var start = Stopwatch.GetTimestamp();
-            data = await file.FinishReadAsync(next, cancellationToken).ConfigureAwait(false);
-            waited = Stopwatch.GetTimestamp() - start;
+            data = await file.FinishReadAsync(current, CancellationToken.None).ConfigureAwait(false);
         }
         finally
         {
-            inFlight -= next.End - next.Start;
+            inFlight -= current.End - current.Start;
+            current = null;
         }
 
         if (data.Memory.Length == 0)
@@ -96,6 +110,12 @@ internal sealed class SmbReadAhead(SmbOpenFile file, TransferWindow? window, int
     public void Clear()
     {
         ReleasePart();
+        if (current is not null)
+        {
+            file.Connection.Abandon(current.Request);
+            current = null;
+        }
+
         while (sent.TryDequeue(out var dropped))
         {
             file.Connection.Abandon(dropped.Request);

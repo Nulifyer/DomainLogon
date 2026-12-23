@@ -56,10 +56,11 @@ internal sealed class SmbOpenFile : IAsyncDisposable
         CancellationToken cancellationToken)
     {
         // On a DFS share, the server needs the whole path to find links in it.
-        var name = Encoding.Unicode.GetBytes(tree.IsDfs ? $@"{location.Server}\{location.Share}\{location.Path}".TrimEnd('\\') : location.Path);
+        var name = tree.IsDfs ? $@"{location.Server}\{location.Share}\{location.Path}".TrimEnd('\\') : location.Path;
+        var length = Encoding.Unicode.GetByteCount(name);
         using var response = await connection.SendAsync(_ =>
         {
-            var request = new SmbRequest(SmbCommand.Create, 57, 56 + Math.Max(1, name.Length)) { IsDfs = tree.IsDfs };
+            var request = new SmbRequest(SmbCommand.Create, 57, 56 + Math.Max(1, length)) { IsDfs = tree.IsDfs };
             var body = request.Body;
             BinaryPrimitives.WriteUInt32LittleEndian(body[4..], 2); // Impersonation
             BinaryPrimitives.WriteUInt32LittleEndian(body[24..], (uint)access);
@@ -68,8 +69,8 @@ internal sealed class SmbOpenFile : IAsyncDisposable
             BinaryPrimitives.WriteUInt32LittleEndian(body[36..], (uint)disposition);
             BinaryPrimitives.WriteUInt32LittleEndian(body[40..], (uint)options);
             BinaryPrimitives.WriteUInt16LittleEndian(body[44..], SmbRequest.HeaderLength + 56);
-            BinaryPrimitives.WriteUInt16LittleEndian(body[46..], (ushort)name.Length);
-            name.CopyTo(body[56..]);
+            BinaryPrimitives.WriteUInt16LittleEndian(body[46..], (ushort)length);
+            Encoding.Unicode.GetBytes(name, body[56..]);
             return request;
         }, 1, tree, late => _ = Read(late).DisposeAsync().AsTask(), cancellationToken).ConfigureAwait(false);
         SmbError.ThrowIfFailed(response.Status, requested.ToString());
@@ -169,7 +170,7 @@ internal sealed class SmbOpenFile : IAsyncDisposable
     }
 
     /// <summary>Asks for data without waiting for it. The server can send less, and it sends nothing at the end of the file.</summary>
-    public async Task<SmbSentTransfer> StartReadAsync(long offset, int length, CancellationToken cancellationToken)
+    public async ValueTask<SmbSentTransfer> StartReadAsync(long offset, int length, CancellationToken cancellationToken)
     {
         length = Math.Min(length, connection.MaxRead);
         return new(await connection.StartAsync(BuildRead(offset, length), CreditsFor(length), tree, cancellationToken).ConfigureAwait(false), offset, length);
@@ -213,21 +214,29 @@ internal sealed class SmbOpenFile : IAsyncDisposable
     }
 
     /// <summary>Sends as much of the data as the server has room for, without waiting until it is written. The data must not change before the answer.</summary>
-    public async Task<SmbSentTransfer> StartWriteAsync(long offset, ReadOnlyMemory<byte> data, CancellationToken cancellationToken)
+    public async ValueTask<SmbSentTransfer> StartWriteAsync(long offset, ReadOnlyMemory<byte> data, CancellationToken cancellationToken)
     {
-        var source = data[..Math.Min(data.Length, connection.MaxWrite)];
+        var length = Math.Min(data.Length, connection.MaxWrite);
         var sent = await connection.StartAsync(credit =>
         {
-            var part = source.Span[..Math.Min(source.Length, credit.Charge * SmbCredit.BytesPerCredit)];
-            var request = new SmbRequest(SmbCommand.Write, 49, 48 + part.Length);
-            BinaryPrimitives.WriteUInt16LittleEndian(request.Body[2..], SmbRequest.HeaderLength + 48);
-            BinaryPrimitives.WriteInt32LittleEndian(request.Body[4..], part.Length);
-            BinaryPrimitives.WriteInt64LittleEndian(request.Body[8..], offset);
-            id.CopyTo(request.Body[16..]);
-            part.CopyTo(request.Body[48..]);
-            return request;
-        }, CreditsFor(source.Length), tree, cancellationToken).ConfigureAwait(false);
-        return new(sent, offset, source.Length);
+            var part = data.Span[..Math.Min(length, credit.Charge * SmbCredit.BytesPerCredit)];
+            using var block = new SmbWriteBlock(offset, part.Length);
+            block.Add(part);
+            return block.GetRequest(id, part.Length);
+        }, CreditsFor(length), tree, cancellationToken).ConfigureAwait(false);
+        return new(sent, offset, length);
+    }
+
+    /// <summary>Like the other one, but without a copy. The caller keeps the block until the answer.</summary>
+    public async ValueTask<SmbSentTransfer> StartWriteAsync(SmbWriteBlock block, CancellationToken cancellationToken)
+    {
+        var length = Math.Min(block.Count, connection.MaxWrite);
+        var sent = await connection.StartAsync(
+            credit => block.GetRequest(id, Math.Min(length, credit.Charge * SmbCredit.BytesPerCredit)),
+            CreditsFor(length),
+            tree,
+            cancellationToken).ConfigureAwait(false);
+        return new(sent, block.Start, length);
     }
 
     /// <summary>Returns how many bytes the server wrote, which can be less than there were.</summary>
@@ -309,15 +318,15 @@ internal sealed class SmbOpenFile : IAsyncDisposable
     /// <summary>Returns the next entries of this directory, or null after the last. The entries for the directory itself and its parent are left out.</summary>
     public async Task<List<SmbEntry>?> ListAsync(string pattern, bool restart, CancellationToken cancellationToken)
     {
-        var name = Encoding.Unicode.GetBytes(pattern);
-        using var response = await SendAsync(SmbCommand.QueryDirectory, 33, 32 + name.Length, 8, cancellationToken, request =>
+        var length = Encoding.Unicode.GetByteCount(pattern);
+        using var response = await SendAsync(SmbCommand.QueryDirectory, 33, 32 + length, 8, cancellationToken, request =>
         {
             request.Body[2] = (byte)SmbFileInformation.FullDirectory;
             request.Body[3] = restart ? (byte)1 : (byte)0;
             BinaryPrimitives.WriteUInt16LittleEndian(request.Body[24..], SmbRequest.HeaderLength + 32);
-            BinaryPrimitives.WriteUInt16LittleEndian(request.Body[26..], (ushort)name.Length);
+            BinaryPrimitives.WriteUInt16LittleEndian(request.Body[26..], (ushort)length);
             BinaryPrimitives.WriteInt32LittleEndian(request.Body[28..], Math.Min(DirectoryBufferSize, connection.MaxTransact));
-            name.CopyTo(request.Body[32..]);
+            Encoding.Unicode.GetBytes(pattern, request.Body[32..]);
         }).ConfigureAwait(false);
 
         // A search that matches nothing is not an error, although the server reports one.

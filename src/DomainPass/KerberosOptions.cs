@@ -25,13 +25,13 @@ public sealed class KerberosOptions
     public bool LocalFilesAsProcess { get; set; }
 
     /// <summary>
-    /// The most memory that one open file on a share uses for its buffers, in bytes. Buffers start small and grow only when the network
-    /// needs it, so a larger limit helps with fast connections to distant servers. The least is 256 KiB.
+    /// The most data that one open file on a share holds in its buffers, in bytes. They take up to a third more memory. Buffers start
+    /// small and grow only when the network needs it, so a larger limit helps with fast connections to distant servers. The least is 256 KiB.
     /// </summary>
     public int MaxFileBufferSize { get; set; } = 16 * 1024 * 1024;
 
     /// <summary>
-    /// The most memory that all open files on shares use for their buffers together, in bytes. Each file always gets 256 KiB, so many open
+    /// The most data that all open files on shares hold in their buffers together, in bytes. Each file always gets 256 KiB, so many open
     /// files can exceed it. When null, it is an eighth of the memory that .NET may use, which in a container follows the container's limit.
     /// </summary>
     public long? MaxTotalFileBufferSize { get; set; }

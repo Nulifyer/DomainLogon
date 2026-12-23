@@ -94,11 +94,11 @@ internal sealed class SmbSealer : IDisposable
         }
     }
 
-    /// <summary>Encrypts the message that follows a 52-byte header in <paramref name="packet"/>, and fills in the header.</summary>
-    public void Seal(Span<byte> packet, ulong sessionId)
+    /// <summary>Encrypts a message into <paramref name="packet"/>, after a 52-byte header.</summary>
+    public void Seal(ReadOnlySpan<byte> message, Span<byte> packet, ulong sessionId)
     {
         var header = packet[..HeaderLength];
-        var message = packet[HeaderLength..];
+        var target = packet[HeaderLength..];
         header.Clear();
         BinaryPrimitives.WriteUInt32BigEndian(header, 0xFD534D42);
         // A nonce must never repeat under one key. The key belongs to this session, so a counter is enough.
@@ -110,11 +110,11 @@ internal sealed class SmbSealer : IDisposable
         var tag = header.Slice(TagOffset, 16);
         if (gcm is not null)
         {
-            gcm.Encrypt(header.Slice(NonceOffset, 12), message, message, tag, header[NonceOffset..]);
+            gcm.Encrypt(header.Slice(NonceOffset, 12), message, target, tag, header[NonceOffset..]);
         }
         else
         {
-            ccm!.Encrypt(header.Slice(NonceOffset, 11), message, message, tag, header[NonceOffset..]);
+            ccm!.Encrypt(header.Slice(NonceOffset, 11), message, target, tag, header[NonceOffset..]);
         }
     }
 

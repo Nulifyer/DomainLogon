@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 
@@ -13,31 +12,29 @@ namespace DomainPass.Files.Protocol;
 /// <param name="blockSize">The size of a block when there is no window.</param>
 internal sealed class SmbWriteBehind(SmbOpenFile file, TransferWindow? window, int blockSize) : IDisposable
 {
-    // The data stays here until the server has it, because an expired session makes the client send it again.
-    private readonly Queue<(SmbSentTransfer Transfer, byte[] Data, int Length)> sent = new();
+    // A block stays here until the server has its data, because an expired session makes the client send it again.
+    private readonly Queue<(SmbSentTransfer Transfer, SmbWriteBlock Block)> sent = new();
     private long inFlight;
-    private byte[]? block;
-    private long blockStart;
-    private int blockLength;
-    private int count;
+    private SmbWriteBlock? block;
+    private long end;
     private ExceptionDispatchInfo? failure;
 
     /// <summary>Whether a call already threw because the server did not take the data.</summary>
     public bool HasFailed => failure is not null;
 
     /// <summary>Where the data ends that the server may not have yet, or 0.</summary>
-    public long UnwrittenEnd => sent.Count > 0 || count > 0 ? blockStart + count : 0;
+    public long UnwrittenEnd => sent.Count > 0 || block is not null ? end : 0;
 
     /// <summary>Adds data to the current block. Returns false when that needs more than a copy.</summary>
     public bool TryAdd(long position, ReadOnlySpan<byte> data)
     {
-        if (block is null || position != blockStart + count || data.Length >= blockLength - count)
+        if (block is null || position != end || data.Length >= block.Free)
         {
             return false;
         }
 
-        data.CopyTo(block.AsSpan(count));
-        count += data.Length;
+        block.Add(data);
+        end += data.Length;
         return true;
     }
 
@@ -47,29 +44,23 @@ internal sealed class SmbWriteBehind(SmbOpenFile file, TransferWindow? window, i
     public async ValueTask WriteAsync(long position, ReadOnlyMemory<byte> data, CancellationToken cancellationToken)
     {
         failure?.Throw();
-        if (UnwrittenEnd != 0 && position != blockStart + count)
+        if (UnwrittenEnd != 0 && position != end)
         {
             // Blocks that overlap must arrive in order.
             await FlushAsync(cancellationToken).ConfigureAwait(false);
         }
 
+        end = position;
         while (data.Length > 0)
         {
-            if (block is null)
-            {
-                blockLength = window?.RequestSize ?? blockSize;
-                block = ArrayPool<byte>.Shared.Rent(blockLength);
-                (blockStart, count) = (position, 0);
-            }
-
-            var length = Math.Min(blockLength - count, data.Length);
-            data.Span[..length].CopyTo(block.AsSpan(count));
-            count += length;
-            position += length;
+            block ??= new(position, window?.RequestSize ?? blockSize);
+            var length = Math.Min(block.Free, data.Length);
+            block.Add(data.Span[..length]);
+            position = end += length;
             data = data[length..];
-            if (count == blockLength)
+            if (block.Free == 0)
             {
-                await SendBlockAsync(cancellationToken).ConfigureAwait(false);
+                await SendBlockAsync(block, cancellationToken).ConfigureAwait(false);
             }
         }
     }
@@ -78,9 +69,9 @@ internal sealed class SmbWriteBehind(SmbOpenFile file, TransferWindow? window, i
     public async Task FlushAsync(CancellationToken cancellationToken)
     {
         failure?.Throw();
-        if (count > 0)
+        if (block is not null)
         {
-            await SendBlockAsync(cancellationToken).ConfigureAwait(false);
+            await SendBlockAsync(block, cancellationToken).ConfigureAwait(false);
         }
 
         while (sent.Count > 0)
@@ -96,17 +87,16 @@ internal sealed class SmbWriteBehind(SmbOpenFile file, TransferWindow? window, i
         window?.Dispose();
     }
 
-    private async ValueTask SendBlockAsync(CancellationToken cancellationToken)
+    private async ValueTask SendBlockAsync(SmbWriteBlock full, CancellationToken cancellationToken)
     {
-        while (sent.TryPeek(out var oldest) && (oldest.Transfer.Request.IsAnswered || inFlight + count > (window?.Size ?? 0)))
+        while (sent.TryPeek(out var oldest) && (oldest.Transfer.Request.IsAnswered || inFlight + full.Count > (window?.Size ?? 0)))
         {
             await SettleAsync(cancellationToken).ConfigureAwait(false);
         }
 
         try
         {
-            var transfer = await file.StartWriteAsync(blockStart, block.AsMemory(0, count), cancellationToken).ConfigureAwait(false);
-            sent.Enqueue((transfer, block!, count));
+            sent.Enqueue((await file.StartWriteAsync(full, cancellationToken).ConfigureAwait(false), full));
         }
         catch (Exception e) when (!IsCancellation(e, cancellationToken))
         {
@@ -114,29 +104,29 @@ internal sealed class SmbWriteBehind(SmbOpenFile file, TransferWindow? window, i
             throw;
         }
 
-        inFlight += count;
-        (block, blockStart, count) = (null, blockStart + count, 0);
+        inFlight += full.Count;
+        block = null;
     }
 
     /// <summary>Waits for the oldest block. When the caller cancels, it stays on its way.</summary>
     private async ValueTask SettleAsync(CancellationToken cancellationToken)
     {
-        var (transfer, data, length) = sent.Peek();
+        var (transfer, written) = sent.Peek();
         try
         {
             var start = Stopwatch.GetTimestamp();
             await file.Connection.WaitAsync(transfer.Request, cancellationToken).ConfigureAwait(false);
             var waited = Stopwatch.GetTimestamp() - start;
-            var written = await file.FinishWriteAsync(transfer, CancellationToken.None).ConfigureAwait(false);
-            if (written < length)
+            var count = await file.FinishWriteAsync(transfer, CancellationToken.None).ConfigureAwait(false);
+            if (count < written.Count)
             {
-                await file.WriteAsync(transfer.Start + written, data.AsMemory(written, length - written), CancellationToken.None).ConfigureAwait(false);
+                await file.WriteAsync(written.Start + count, written.Data[count..], CancellationToken.None).ConfigureAwait(false);
             }
 
             sent.Dequeue();
-            inFlight -= length;
-            ArrayPool<byte>.Shared.Return(data);
-            window?.Add(length, waited, Stopwatch.GetTimestamp());
+            inFlight -= written.Count;
+            window?.Add(written.Count, waited, Stopwatch.GetTimestamp());
+            written.Dispose();
         }
         catch (Exception e) when (!IsCancellation(e, cancellationToken))
         {
@@ -159,15 +149,11 @@ internal sealed class SmbWriteBehind(SmbOpenFile file, TransferWindow? window, i
         while (sent.TryDequeue(out var dropped))
         {
             file.Connection.Abandon(dropped.Transfer.Request);
-            ArrayPool<byte>.Shared.Return(dropped.Data);
+            dropped.Block.Dispose();
         }
 
-        if (block is not null)
-        {
-            ArrayPool<byte>.Shared.Return(block);
-            block = null;
-        }
-
-        (inFlight, count) = (0, 0);
+        block?.Dispose();
+        block = null;
+        inFlight = 0;
     }
 }

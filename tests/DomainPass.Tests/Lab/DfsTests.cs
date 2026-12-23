@@ -131,7 +131,9 @@ public sealed class DfsTests : IDisposable
 
         Assert.Equal("a", shares.File.ReadAllText($@"{Target}\{name}\a.txt"));
         Assert.Contains($@"\\{domain}\public\data", shares.Directory.GetDirectories($@"\\{domain}\public"));
-        Assert.Contains($@"{folder}\a.txt", shares.Directory.GetFiles($@"\\{domain}\public", "a.txt", SearchOption.AllDirectories));
+        // Other tests delete their folders meanwhile, and such a folder refuses access for a moment.
+        var everything = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = 0 };
+        Assert.Contains($@"{folder}\a.txt", shares.Directory.GetFiles($@"\\{domain}\public", "a.txt", everything));
     }
 
     [LabFact]

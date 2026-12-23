@@ -131,6 +131,72 @@ public sealed class SmbStreamTests : IDisposable
         await flush;
     }
 
+    [LabTheory]
+    [InlineData(FileShare.Read, 1)]
+    [InlineData(FileShare.ReadWrite, 2)]
+    public async Task A_cancelled_read_stays_on_its_way_unless_others_may_write(FileShare share, int expectedReads)
+    {
+        var location = new SmbLocation(LabEnvironment.FileServer, "data", $"{Guid.NewGuid():N}.tmp");
+        await using var owner = await OpenAsync(location, SmbDisposition.Create, SmbCreateOptions.DeleteOnClose);
+        await owner.WriteAsync(0, new byte[1000], Cancellation);
+        await using var stream = new SmbFileStream(
+            await OpenAsync(location, SmbDisposition.Open, SmbCreateOptions.None),
+            new() { Access = FileAccess.Read, Share = share },
+            client.Budget);
+        using var answers = new ManualResetEventSlim();
+        var reads = 0;
+        relay.OnResponse = message =>
+        {
+            reads += message[12] == Read ? 1 : 0;
+            return answers.Wait(TimeSpan.FromSeconds(30));
+        };
+
+        using (var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(200)))
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await stream.ReadExactlyAsync(new byte[1000], cancellation.Token));
+        }
+
+        await WaitUntilAsync(() => reads == 1);
+        var write = owner.WriteAsync(0, new byte[] { 7 }, Cancellation);
+        answers.Set();
+        await write;
+        var data = new byte[1000];
+
+        await stream.ReadExactlyAsync(data, Cancellation);
+
+        Assert.Equal(expectedReads, reads);
+        Assert.Equal(share == FileShare.Read ? 0 : 7, data[0]);
+    }
+
+    [LabFact]
+    public async Task A_cancelled_read_returns_what_has_arrived()
+    {
+        var expected = RandomNumberGenerator.GetBytes(5_000_000);
+        var location = new SmbLocation(LabEnvironment.FileServer, "data", $"{Guid.NewGuid():N}.tmp");
+        await using var owner = await OpenAsync(location, SmbDisposition.Create, SmbCreateOptions.DeleteOnClose);
+        await owner.WriteAsync(0, expected, Cancellation);
+        await using var stream = new SmbFileStream(
+            await OpenAsync(location, SmbDisposition.Open, SmbCreateOptions.None),
+            new() { Access = FileAccess.Read, Share = FileShare.Read },
+            client.Budget);
+        using var answers = new ManualResetEventSlim();
+        var actual = new byte[expected.Length];
+        // The rest of the first part stays here. More can be on its way, but not the whole file.
+        await stream.ReadExactlyAsync(actual.AsMemory(0, 1), Cancellation);
+        relay.OnResponse = message => message[12] != Read || answers.Wait(TimeSpan.FromSeconds(30));
+
+        int count;
+        using (var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(1)))
+        {
+            count = await stream.ReadAsync(actual.AsMemory(1), cancellation.Token);
+        }
+
+        Assert.InRange(count, 1, expected.Length - 2);
+        answers.Set();
+        await stream.ReadExactlyAsync(actual.AsMemory(1 + count), Cancellation);
+        Assert.True(expected.AsSpan().SequenceEqual(actual));
+    }
+
     [LabFact]
     public async Task Data_for_the_same_place_is_sent_in_order()
     {
