@@ -10,7 +10,7 @@ internal readonly record struct SmbCredit(ulong MessageId, int Charge)
 internal sealed class SmbCreditWindow
 {
     private readonly Lock sync = new();
-    private readonly Queue<(TaskCompletionSource<SmbCredit> Waiter, int Wanted)> waiters = new();
+    private readonly LinkedList<Waiter> waiters = new();
     private int available = 1;
     private ulong nextMessageId;
     private Exception? closed;
@@ -18,12 +18,19 @@ internal sealed class SmbCreditWindow
     public int Available => Volatile.Read(ref available);
 
     /// <summary>
-    /// Waits for credit. It can give less than wanted, but at least 1, because a large request must not wait for
-    /// credit that the server never offers. A credit that was given must be sent, or the numbering has a gap.
+    /// Waits for credit and uses it. It can be less than wanted, but at least 1, because a large request must not wait for
+    /// credit that the server never offers.
     /// </summary>
-    public async ValueTask<SmbCredit> TakeAsync(int wanted, CancellationToken cancellationToken)
+    /// <param name="wanted">The charge of the whole request.</param>
+    /// <param name="use">
+    /// Sends the request, or the numbering has a gap. It must not wait: it can run on the thread that grants the credit. If it ran
+    /// after the wait instead, callers that wait for a free thread would hold credit that everyone else needs.
+    /// </param>
+    /// <param name="cancellationToken">Gives up the wait. It has no effect once the credit is in use.</param>
+    public async Task<T> TakeAsync<T>(int wanted, Func<SmbCredit, T> use, CancellationToken cancellationToken)
     {
-        TaskCompletionSource<SmbCredit> waiter;
+        SmbCredit credit;
+        Waiter<T>? waiter = null;
         lock (sync)
         {
             if (closed is not null)
@@ -33,18 +40,37 @@ internal sealed class SmbCreditWindow
 
             if (available > 0 && waiters.Count == 0)
             {
-                return Take(wanted);
+                credit = Take(wanted);
             }
-
-            waiter = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            waiters.Enqueue((waiter, wanted));
+            else
+            {
+                credit = default;
+                waiter = new(wanted, use);
+                waiters.AddLast(waiter);
+            }
         }
 
-        await using var registration = cancellationToken.UnsafeRegister(static (state, token) => ((TaskCompletionSource<SmbCredit>)state!).TrySetCanceled(token), waiter).ConfigureAwait(false);
-        return await Blocking.WaitFor(waiter.Task, CancellationToken.None).ConfigureAwait(false);
+        if (waiter is null)
+        {
+            return use(credit);
+        }
+
+        await using var registration = cancellationToken.UnsafeRegister((_, token) =>
+        {
+            lock (sync)
+            {
+                if (!waiters.Remove(waiter))
+                {
+                    return;
+                }
+            }
+
+            waiter.Completion.TrySetCanceled(token);
+        }, null).ConfigureAwait(false);
+        return await Blocking.WaitFor(waiter.Completion.Task, CancellationToken.None).ConfigureAwait(false);
     }
 
-    /// <summary>Like <see cref="TakeAsync"/>, but fails when there is no credit or others wait for it.</summary>
+    /// <summary>Takes credit only when there is some and nobody waits for it. It must be used like that of <see cref="TakeAsync"/>.</summary>
     public bool TryTake(int wanted, out SmbCredit credit)
     {
         lock (sync)
@@ -60,16 +86,25 @@ internal sealed class SmbCreditWindow
         lock (sync)
         {
             available += credits;
-            while (available > 0 && waiters.TryDequeue(out var next))
+        }
+
+        while (true)
+        {
+            Waiter next;
+            SmbCredit credit;
+            lock (sync)
             {
-                var credit = Take(next.Wanted);
-                if (!next.Waiter.TrySetResult(credit))
+                if (available <= 0 || waiters.First is not { } first)
                 {
-                    // The caller gave up, so the numbers go back.
-                    available += credit.Charge;
-                    nextMessageId = credit.MessageId;
+                    return;
                 }
+
+                next = first.Value;
+                waiters.RemoveFirst();
+                credit = Take(next.Wanted);
             }
+
+            next.Use(credit);
         }
     }
 
@@ -78,10 +113,12 @@ internal sealed class SmbCreditWindow
         lock (sync)
         {
             closed ??= reason;
-            while (waiters.TryDequeue(out var next))
+            foreach (var waiter in waiters)
             {
-                next.Waiter.TrySetException(new IOException(reason.Message, reason));
+                waiter.Fail(new IOException(reason.Message, reason));
             }
+
+            waiters.Clear();
         }
     }
 
@@ -91,5 +128,33 @@ internal sealed class SmbCreditWindow
         available -= credit.Charge;
         nextMessageId += (ulong)credit.Charge;
         return credit;
+    }
+
+    private abstract class Waiter(int wanted)
+    {
+        public int Wanted => wanted;
+
+        public abstract void Use(SmbCredit credit);
+
+        public abstract void Fail(Exception reason);
+    }
+
+    private sealed class Waiter<T>(int wanted, Func<SmbCredit, T> use) : Waiter(wanted)
+    {
+        public TaskCompletionSource<T> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override void Use(SmbCredit credit)
+        {
+            try
+            {
+                Completion.TrySetResult(use(credit));
+            }
+            catch (Exception e)
+            {
+                Completion.TrySetException(e);
+            }
+        }
+
+        public override void Fail(Exception reason) => Completion.TrySetException(reason);
     }
 }

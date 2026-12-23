@@ -240,7 +240,7 @@ public sealed class KerberosContext : IDisposable
                 }
 
                 var previous = session is { IsCompletedSuccessfully: true } ? session.Result : null;
-                session = Task.Run(() => SignInCoreAsync(previous), CancellationToken.None);
+                session = Blocking.RunOnThread(() => SignInCoreAsync(previous));
             }
 
             task = session!;

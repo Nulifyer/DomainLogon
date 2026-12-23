@@ -46,17 +46,6 @@ internal static class Blocking
         return task.IsCompleted ? task : task.WaitAsync(cancellationToken);
     }
 
-    public static Task EnterAsync(SemaphoreSlim gate, CancellationToken cancellationToken = default)
-    {
-        if (!isActive)
-        {
-            return gate.WaitAsync(cancellationToken);
-        }
-
-        gate.Wait(cancellationToken);
-        return Task.CompletedTask;
-    }
-
     private static T Start<T>(Func<T> work, bool isBlocking)
         where T : Task
     {

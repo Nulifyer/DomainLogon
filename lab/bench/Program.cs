@@ -101,6 +101,34 @@ try
                 }
             }))));
             break;
+        case "many-sync": // Synchronous calls from many thread pool tasks at once: each writes a file, flushes and reads it back
+            await MeasureAsync(amount, "MB/s", () => Task.WhenAll(Enumerable.Range(0, option).Select(i => Task.Run(() =>
+            {
+                var data = new byte[64 * 1024];
+                var size = (long)amount * MiB / option;
+                using (var stream = files.File.Create(name + i))
+                {
+                    for (var rest = size; rest > 0; rest -= data.Length)
+                    {
+                        stream.Write(data, 0, (int)Math.Min(data.Length, rest));
+                    }
+
+                    stream.Flush();
+                }
+
+                using var source = files.File.OpenRead(name + i);
+                long total = 0;
+                while (source.Read(data) is > 0 and var count)
+                {
+                    total += count;
+                }
+
+                if (total != size)
+                {
+                    throw new InvalidDataException($"Read {total} bytes instead of {size}.");
+                }
+            }))));
+            break;
         case "read-all":
             await FillShareAsync(name, amount);
             await MeasureAsync(amount, "MB/s", () => files.File.ReadAllBytesAsync(name));

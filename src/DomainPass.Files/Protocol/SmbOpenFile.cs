@@ -90,74 +90,81 @@ internal sealed class SmbOpenFile : IAsyncDisposable
     /// <summary>Fills the buffer from the file. Returns less only at the end of the file.</summary>
     public async Task<int> ReadAsync(long offset, Memory<byte> buffer, CancellationToken cancellationToken)
     {
-        if (buffer.Length <= TransferSize)
-        {
-            return await ReadPartAsync(offset, buffer, cancellationToken).ConfigureAwait(false);
-        }
-
-        var total = 0;
-        var running = new Queue<(Task<int> Task, int Wanted)>();
+        var running = new Queue<SmbSentTransfer>();
         try
         {
-            for (var next = 0; next < buffer.Length || running.Count > 0;)
+            var next = offset;
+            var end = offset + buffer.Length;
+            while (true)
             {
-                while (next < buffer.Length && running.Count < ParallelTransfers)
+                while (next < end && running.Count < ParallelTransfers)
                 {
-                    var length = Math.Min(TransferSize, buffer.Length - next);
-                    var part = buffer.Slice(next, length);
-                    var start = offset + next;
-                    running.Enqueue((Blocking.Detach(() => ReadPartAsync(start, part, cancellationToken)), length));
-                    next += length;
+                    var sent = await StartReadAsync(next, (int)Math.Min(TransferSize, end - next), cancellationToken).ConfigureAwait(false);
+                    running.Enqueue(sent);
+                    next = sent.End;
                 }
 
-                var (task, wanted) = running.Peek();
-                var count = await Blocking.WaitFor(task).ConfigureAwait(false);
-                running.Dequeue();
-                total += count;
-                if (count < wanted)
+                if (!running.TryDequeue(out var part))
                 {
-                    break;
+                    return buffer.Length;
+                }
+
+                using var data = await FinishReadAsync(part, cancellationToken).ConfigureAwait(false);
+                data.Memory.CopyTo(buffer[(int)(part.Start - offset)..]);
+                if (data.Memory.Length == 0)
+                {
+                    return (int)(part.Start - offset);
+                }
+
+                if (part.Start + data.Memory.Length < part.End)
+                {
+                    // Usually the end of the file, but only an empty answer proves it.
+                    Abandon(running);
+                    next = part.Start + data.Memory.Length;
                 }
             }
         }
         finally
         {
-            // They write into the caller's buffer, so none may outlive this call.
-            await SettleAsync(running.Select(r => r.Task)).ConfigureAwait(false);
+            Abandon(running);
         }
-
-        return total;
     }
 
     public async Task WriteAsync(long offset, ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken)
     {
-        if (buffer.Length <= TransferSize)
-        {
-            await WritePartAsync(offset, buffer, cancellationToken).ConfigureAwait(false);
-            return;
-        }
-
-        var running = new Queue<Task<bool>>();
+        var running = new Queue<SmbSentTransfer>();
         try
         {
-            for (var next = 0; next < buffer.Length || running.Count > 0;)
+            var next = offset;
+            var end = offset + buffer.Length;
+            while (true)
             {
-                while (next < buffer.Length && running.Count < ParallelTransfers)
+                while (next < end && running.Count < ParallelTransfers)
                 {
-                    var length = Math.Min(TransferSize, buffer.Length - next);
-                    var part = buffer.Slice(next, length);
-                    var start = offset + next;
-                    running.Enqueue(Blocking.Detach(() => WritePartAsync(start, part, cancellationToken)));
-                    next += length;
+                    var sent = await StartWriteAsync(next, buffer.Slice((int)(next - offset), (int)Math.Min(TransferSize, end - next)), cancellationToken).ConfigureAwait(false);
+                    running.Enqueue(sent);
+                    next = sent.End;
                 }
 
-                await Blocking.WaitFor(running.Peek()).ConfigureAwait(false);
-                _ = running.Dequeue();
+                if (!running.TryDequeue(out var part))
+                {
+                    return;
+                }
+
+                var written = part.Start + await FinishWriteAsync(part, cancellationToken).ConfigureAwait(false);
+                if (written < part.End)
+                {
+                    await WriteAsync(written, buffer[(int)(written - offset)..(int)(part.End - offset)], cancellationToken).ConfigureAwait(false);
+                }
             }
         }
         finally
         {
-            await SettleAsync(running).ConfigureAwait(false);
+            // After an error, the caller may write the same place again, which nothing from this call must overwrite.
+            while (running.TryDequeue(out var part))
+            {
+                await ((Task)FinishWriteAsync(part, cancellationToken)).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            }
         }
     }
 
@@ -169,10 +176,10 @@ internal sealed class SmbOpenFile : IAsyncDisposable
     }
 
     /// <summary>Like <see cref="StartReadAsync"/>, but returns null when the server has no room for a request that nobody waits for yet.</summary>
-    public async Task<SmbSentTransfer?> TryStartReadAsync(long offset, int length)
+    public SmbSentTransfer? TryStartRead(long offset, int length)
     {
         length = Math.Min(length, connection.MaxRead);
-        var sent = await connection.TryStartAsync(BuildRead(offset, length), CreditsFor(length), tree).ConfigureAwait(false);
+        var sent = connection.TryStart(BuildRead(offset, length), CreditsFor(length), tree);
         return sent is null ? null : new(sent, offset, length);
     }
 
@@ -418,44 +425,12 @@ internal sealed class SmbOpenFile : IAsyncDisposable
 
     private static int CreditsFor(int length) => ((length - 1) / SmbCredit.BytesPerCredit) + 1;
 
-    private static async Task SettleAsync<T>(IEnumerable<Task<T>> tasks)
+    private void Abandon(Queue<SmbSentTransfer> transfers)
     {
-        foreach (var task in tasks)
+        while (transfers.TryDequeue(out var transfer))
         {
-            await ((Task)Blocking.WaitFor(task)).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            connection.Abandon(transfer.Request);
         }
-    }
-
-    private async Task<int> ReadPartAsync(long offset, Memory<byte> buffer, CancellationToken cancellationToken)
-    {
-        var total = 0;
-        while (total < buffer.Length)
-        {
-            var sent = await StartReadAsync(offset + total, buffer.Length - total, cancellationToken).ConfigureAwait(false);
-            using var data = await FinishReadAsync(sent, cancellationToken).ConfigureAwait(false);
-            if (data.Memory.Length == 0)
-            {
-                break;
-            }
-
-            data.Memory.CopyTo(buffer[total..]);
-            total += data.Memory.Length;
-        }
-
-        return total;
-    }
-
-    private async Task<bool> WritePartAsync(long offset, ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken)
-    {
-        while (buffer.Length > 0)
-        {
-            var sent = await StartWriteAsync(offset, buffer, cancellationToken).ConfigureAwait(false);
-            var written = await FinishWriteAsync(sent, cancellationToken).ConfigureAwait(false);
-            buffer = buffer[written..];
-            offset += written;
-        }
-
-        return true;
     }
 
     private async Task SetAsync(SmbFileInformation kind, byte[] data, CancellationToken cancellationToken, string? target = null)

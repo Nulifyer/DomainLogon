@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using Kerberos.NET;
 using Kerberos.NET.Client;
 using Kerberos.NET.Transport;
@@ -11,7 +10,7 @@ namespace DomainPass;
 internal sealed class SignedInSession
 {
     private readonly KerberosClient client;
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> gates = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Task<ApplicationSessionContext>> requests = new(StringComparer.OrdinalIgnoreCase);
     private readonly Lock sync = new();
     private int running;
     private bool retired;
@@ -109,23 +108,35 @@ internal sealed class SignedInSession
 
     private async Task<ApplicationSessionContext> RequestAsync(string service, CancellationToken cancellationToken)
     {
-        var request = new RequestServiceTicket { ServicePrincipalName = service };
-        if (client.Cache.GetCacheItem<KerberosClientCacheEntry>(service).IsValid())
+        Task<ApplicationSessionContext>? request = null;
+        lock (sync)
         {
-            return await Blocking.WaitFor(client.GetServiceTicket(request, cancellationToken)).ConfigureAwait(false);
+            if (!client.Cache.GetCacheItem<KerberosClientCacheEntry>(service).IsValid()
+                && (!requests.TryGetValue(service, out request) || request.IsCompleted))
+            {
+                // All callers wait for one request to the domain controller. It keeps the session even when they all give up.
+                running++;
+                requests[service] = request = Blocking.RunOnThread(async () =>
+                {
+                    try
+                    {
+                        return await client.GetServiceTicket(new RequestServiceTicket { ServicePrincipalName = service }, CancellationToken.None).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        Release();
+                    }
+                });
+            }
         }
 
-        // One caller asks the domain controller, and the rest then find the ticket in the cache.
-        var gate = gates.GetOrAdd(service, static _ => new SemaphoreSlim(1));
-        await Blocking.EnterAsync(gate, cancellationToken).ConfigureAwait(false);
-        try
+        if (request is not null)
         {
-            return await Blocking.WaitFor(client.GetServiceTicket(request, cancellationToken)).ConfigureAwait(false);
+            await Blocking.WaitFor(request, cancellationToken).ConfigureAwait(false);
         }
-        finally
-        {
-            gate.Release();
-        }
+
+        // The ticket is in the cache now. Each caller needs a message of its own that proves it.
+        return await Blocking.WaitFor(client.GetServiceTicket(new RequestServiceTicket { ServicePrincipalName = service }, cancellationToken)).ConfigureAwait(false);
     }
 
     private void Release()

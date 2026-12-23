@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Security.Cryptography;
+using DomainPass.Files;
 using DomainPass.Files.Backends;
 using DomainPass.Files.Protocol;
 
@@ -203,6 +204,28 @@ public sealed class SmbStreamTests : IDisposable
         stream.ReadExactly(new byte[500_000 - 301_000]);
 
         Assert.Equal(7, stream.ReadByte());
+    }
+
+    [LabFact]
+    public async Task Callers_that_block_do_not_hold_up_callers_that_wait()
+    {
+        // A web app often opens a file synchronously and then sends it asynchronously. If the second part held something
+        // that the first needs, all free threads would be blocked, and this would take a minute instead of a second.
+        var files = new DomainFileSystem(context);
+        var path = $@"\\{LabEnvironment.FileServer}\data\{Guid.NewGuid():N}.tmp";
+        var expected = RandomNumberGenerator.GetBytes(1_000_000);
+        await files.File.WriteAllBytesAsync(path, expected, Cancellation);
+
+        var all = Task.WhenAll(Enumerable.Range(0, 400).Select(_ => Task.Run(async () =>
+        {
+            await using var stream = files.File.OpenRead(path);
+            using var copy = new MemoryStream();
+            await stream.CopyToAsync(copy, Cancellation);
+            Assert.True(expected.AsSpan().SequenceEqual(copy.ToArray()));
+        }, Cancellation)));
+
+        await all.WaitAsync(TimeSpan.FromSeconds(20), Cancellation);
+        await files.File.DeleteAsync(path, Cancellation);
     }
 
     [LabFact]

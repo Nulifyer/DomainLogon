@@ -27,8 +27,8 @@ internal sealed class SmbConnection : IAsyncDisposable
     private readonly NetworkStream stream;
     private readonly SmbCreditWindow credits = new();
     private readonly ConcurrentDictionary<ulong, SmbSentRequest> pending = new();
-    private readonly SemaphoreSlim sending = new(1);
-    private readonly SemaphoreSlim signingIn = new(1);
+    private readonly BlockingCollection<(SmbRequest? Request, SmbSentRequest Entry)> outgoing = [];
+    private readonly Lock renewal = new();
     private readonly Dictionary<string, Task<SmbTree>> trees = new(StringComparer.OrdinalIgnoreCase);
     private readonly Guid clientId = Guid.NewGuid();
 
@@ -41,6 +41,7 @@ internal sealed class SmbConnection : IAsyncDisposable
     private ushort serverSecurityMode;
     private byte[] handshakeHash = new byte[SHA512.HashSizeInBytes];
     private int signInCount;
+    private Task<bool>? renewing;
     private DateTimeOffset renewAt;
     private DateTimeOffset expiresAt;
     private volatile Exception? closed;
@@ -88,7 +89,8 @@ internal sealed class SmbConnection : IAsyncDisposable
         var connection = new SmbConnection(server, context, options, socket);
         try
         {
-            new Thread(connection.Receive) { IsBackground = true, Name = $"SMB {server}" }.Start();
+            new Thread(connection.Receive) { IsBackground = true, Name = $"SMB from {server}" }.Start();
+            new Thread(connection.Send) { IsBackground = true, Name = $"SMB to {server}" }.Start();
             await connection.NegotiateAsync(cancellationToken).ConfigureAwait(false);
             await connection.SignInAsync(cancellationToken).ConfigureAwait(false);
             return connection;
@@ -140,7 +142,7 @@ internal sealed class SmbConnection : IAsyncDisposable
     /// Sends a request and returns the response, whatever its status. If the session expired, signs in and sends it once more:
     /// the server refuses such a request before doing anything.
     /// </summary>
-    /// <param name="build">Makes the request for the credit it gets. It must not fail.</param>
+    /// <param name="build">Makes the request for the credit it gets. It must not fail or wait.</param>
     /// <param name="wantedCredit">See <see cref="SmbCreditWindow.TakeAsync"/>.</param>
     /// <param name="tree">The share, or null when the request is not about one.</param>
     /// <param name="cleanUp">Runs when the caller cancelled but the server still did the work, for example to close a file it opened.</param>
@@ -160,16 +162,15 @@ internal sealed class SmbConnection : IAsyncDisposable
         }
 
         var usedSignIn = signInCount;
-        var credit = await credits.TakeAsync(wantedCredit, cancellationToken).ConfigureAwait(false);
-        return await BeginAsync(build(credit), new(credit, isHandshake: false, IsEncrypted(tree), tree) { Build = build, WantedCredit = wantedCredit, UsedSignIn = usedSignIn }).ConfigureAwait(false);
+        return await credits.TakeAsync(wantedCredit, credit => Begin(build, wantedCredit, tree, usedSignIn, credit), cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Like <see cref="StartAsync"/>, but returns null instead of waiting for credit or a new sign-in. For work that nobody waits for yet.</summary>
-    public async Task<SmbSentRequest?> TryStartAsync(Func<SmbCredit, SmbRequest> build, int wantedCredit, SmbTree? tree)
+    public SmbSentRequest? TryStart(Func<SmbCredit, SmbRequest> build, int wantedCredit, SmbTree? tree)
     {
         var usedSignIn = signInCount;
         return DateTimeOffset.UtcNow < renewAt && credits.TryTake(wantedCredit, out var credit)
-            ? await BeginAsync(build(credit), new(credit, isHandshake: false, IsEncrypted(tree), tree) { Build = build, WantedCredit = wantedCredit, UsedSignIn = usedSignIn }).ConfigureAwait(false)
+            ? Begin(build, wantedCredit, tree, usedSignIn, credit)
             : null;
     }
 
@@ -213,8 +214,7 @@ internal sealed class SmbConnection : IAsyncDisposable
             try
             {
                 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-                var credit = await credits.TakeAsync(1, deadline.Token).ConfigureAwait(false);
-                using var response = await ExchangeAsync(new SmbRequest(SmbCommand.Logoff, 4, 4), credit, isHandshake: false, deadline.Token).ConfigureAwait(false);
+                using var response = await ExchangeAsync(static () => new(SmbCommand.Logoff, 4, 4), isHandshake: false, deadline.Token).ConfigureAwait(false);
             }
             catch (Exception e) when (e is IOException or OperationCanceledException)
             {
@@ -235,6 +235,8 @@ internal sealed class SmbConnection : IAsyncDisposable
 
         stream.Dispose();
         credits.Close(reason);
+        // Wakes the sending thread, which then ends.
+        outgoing.Add(default);
         foreach (var id in pending.Keys)
         {
             if (pending.TryRemove(id, out var request))
@@ -307,9 +309,7 @@ internal sealed class SmbConnection : IAsyncDisposable
 
     private async Task NegotiateAsync(CancellationToken cancellationToken)
     {
-        var credit = await credits.TakeAsync(1, cancellationToken).ConfigureAwait(false);
-        var request = BuildNegotiate();
-        using var response = await ExchangeAsync(request, credit, isHandshake: true, cancellationToken).ConfigureAwait(false);
+        using var response = await ExchangeAsync(BuildNegotiate, isHandshake: true, cancellationToken).ConfigureAwait(false);
         SmbError.ThrowIfFailed(response.Status, $@"\\{Server}");
         AddToHandshakeHash(response.Message);
 
@@ -426,15 +426,16 @@ internal sealed class SmbConnection : IAsyncDisposable
         }
 
         var isFirst = keys is null;
-        var credit = await credits.TakeAsync(1, cancellationToken).ConfigureAwait(false);
-        var request = new SmbRequest(SmbCommand.SessionSetup, 25, 24 + ticket.Token.Length);
-        request.Body[3] = (byte)SigningRequired;
-        BinaryPrimitives.WriteUInt32LittleEndian(request.Body[4..], (uint)SmbCapabilities.Dfs);
-        BinaryPrimitives.WriteUInt16LittleEndian(request.Body[12..], SmbRequest.HeaderLength + 24);
-        BinaryPrimitives.WriteUInt16LittleEndian(request.Body[14..], (ushort)ticket.Token.Length);
-        ticket.Token.Span.CopyTo(request.Body[24..]);
-
-        using var response = await ExchangeAsync(request, credit, isHandshake: isFirst, cancellationToken).ConfigureAwait(false);
+        using var response = await ExchangeAsync(() =>
+        {
+            var request = new SmbRequest(SmbCommand.SessionSetup, 25, 24 + ticket.Token.Length);
+            request.Body[3] = (byte)SigningRequired;
+            BinaryPrimitives.WriteUInt32LittleEndian(request.Body[4..], (uint)SmbCapabilities.Dfs);
+            BinaryPrimitives.WriteUInt16LittleEndian(request.Body[12..], SmbRequest.HeaderLength + 24);
+            BinaryPrimitives.WriteUInt16LittleEndian(request.Body[14..], (ushort)ticket.Token.Length);
+            ticket.Token.Span.CopyTo(request.Body[24..]);
+            return request;
+        }, isHandshake: isFirst, cancellationToken).ConfigureAwait(false);
         if (response.Status != NtStatus.Success)
         {
             throw new IOException(
@@ -470,8 +471,8 @@ internal sealed class SmbConnection : IAsyncDisposable
 
     private async Task RenewSignInAsync(int usedSignIn, bool isExpired, CancellationToken cancellationToken)
     {
-        await Blocking.EnterAsync(signingIn, cancellationToken).ConfigureAwait(false);
-        try
+        Task<bool> task;
+        lock (renewal)
         {
             if (signInCount != usedSignIn)
             {
@@ -479,17 +480,27 @@ internal sealed class SmbConnection : IAsyncDisposable
                 return;
             }
 
-            // Not cancellable, because a session that is halfway through a sign-in is of no use to the other callers.
-            await SignInAsync(CancellationToken.None).ConfigureAwait(false);
+            if (renewing is not { IsCompleted: false })
+            {
+                // Not cancellable, because a session that is halfway through a sign-in is of no use to the other callers.
+                renewing = Blocking.RunOnThread(async () =>
+                {
+                    await SignInAsync(CancellationToken.None).ConfigureAwait(false);
+                    return true;
+                });
+            }
+
+            task = renewing;
+        }
+
+        try
+        {
+            await Blocking.WaitFor(task, cancellationToken).ConfigureAwait(false);
         }
         catch (IOException) when (!isExpired && closed is null && DateTimeOffset.UtcNow < expiresAt)
         {
             // The session still works. Try again soon, but not on every request.
             renewAt = DateTimeOffset.UtcNow.AddSeconds(30);
-        }
-        finally
-        {
-            signingIn.Release();
         }
     }
 
@@ -579,36 +590,35 @@ internal sealed class SmbConnection : IAsyncDisposable
     private bool IsEncrypted(SmbTree? tree) => encryptsSession || tree?.MustEncrypt == true;
 
     /// <summary>Sends a request that signs in or out, which is not repeated when the session expired.</summary>
-    private async Task<SmbResponse> ExchangeAsync(SmbRequest request, SmbCredit credit, bool isHandshake, CancellationToken cancellationToken)
+    private async Task<SmbResponse> ExchangeAsync(Func<SmbRequest> build, bool isHandshake, CancellationToken cancellationToken)
     {
-        // The server accepts a sign-in only as a signed, readable message.
-        var isEncrypted = !isHandshake && request.Command != SmbCommand.SessionSetup && IsEncrypted(null);
-        var sent = await BeginAsync(request, new(credit, isHandshake, isEncrypted, null)).ConfigureAwait(false);
+        var sent = await credits.TakeAsync(1, credit =>
+        {
+            var request = build();
+            // The server accepts a sign-in only as a signed, readable message.
+            var isEncrypted = !isHandshake && request.Command != SmbCommand.SessionSetup && IsEncrypted(null);
+            return Begin(request, new(credit, isHandshake, isEncrypted, null));
+        }, cancellationToken).ConfigureAwait(false);
         return await WaitOrAbandonAsync(sent, null, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<SmbSentRequest> BeginAsync(SmbRequest request, SmbSentRequest entry)
+    private SmbSentRequest Begin(Func<SmbCredit, SmbRequest> build, int wantedCredit, SmbTree? tree, int usedSignIn, SmbCredit credit) =>
+        Begin(build(credit), new(credit, isHandshake: false, IsEncrypted(tree), tree) { Build = build, WantedCredit = wantedCredit, UsedSignIn = usedSignIn });
+
+    /// <summary>Hands a request to the sending thread.</summary>
+    private SmbSentRequest Begin(SmbRequest request, SmbSentRequest entry)
     {
         pending[entry.Credit.MessageId] = entry;
-        try
+        if (closed is not null)
         {
-            if (closed is not null)
-            {
-                throw Lost();
-            }
-
-            await TransmitAsync(request, entry.Credit, entry).ConfigureAwait(false);
-            return entry;
-        }
-        catch
-        {
+            // Whoever closed the connection may have missed this one.
             pending.TryRemove(entry.Credit.MessageId, out _);
-            throw;
-        }
-        finally
-        {
             request.Dispose();
+            throw Lost();
         }
+
+        outgoing.Add((request, entry));
+        return entry;
     }
 
     private async Task<SmbResponse> WaitOrAbandonAsync(SmbSentRequest sent, Action<SmbResponse>? cleanUp, CancellationToken cancellationToken)
@@ -626,21 +636,28 @@ internal sealed class SmbConnection : IAsyncDisposable
 
     private async Task<SmbResponse> WaitForResponseAsync(SmbSentRequest entry, CancellationToken cancellationToken)
     {
-        try
+        for (var timeout = options.ResponseTimeout; ; timeout = entry.GetTimeLeft(options.ResponseTimeout))
         {
-            // A wait with a time limit leaves a task that is not complete, and the await below then throws the timeout.
-            var isAnswered = !Blocking.IsActive || Wait(entry.Completion.Task, options.ResponseTimeout, cancellationToken);
-            return await entry.Completion.Task.WaitAsync(isAnswered ? options.ResponseTimeout : TimeSpan.Zero, cancellationToken).ConfigureAwait(false);
-        }
-        catch (TimeoutException) when (entry.AsyncId != 0)
-        {
-            // The server said that this one takes time, for example because another client holds the file.
-            return await Blocking.WaitFor(entry.Completion.Task, cancellationToken).ConfigureAwait(false);
-        }
-        catch (TimeoutException e)
-        {
-            Abort(new IOException($"The file server {Server} did not answer within {options.ResponseTimeout.TotalSeconds:0} seconds.", e));
-            throw Lost();
+            try
+            {
+                // A wait with a time limit leaves a task that is not complete, and the await below then throws the timeout.
+                var isAnswered = !Blocking.IsActive || Wait(entry.Completion.Task, timeout, cancellationToken);
+                return await entry.Completion.Task.WaitAsync(isAnswered ? timeout : TimeSpan.Zero, cancellationToken).ConfigureAwait(false);
+            }
+            catch (TimeoutException) when (entry.AsyncId != 0)
+            {
+                // The server said that this one takes time, for example because another client holds the file.
+                return await Blocking.WaitFor(entry.Completion.Task, cancellationToken).ConfigureAwait(false);
+            }
+            catch (TimeoutException) when (entry.GetTimeLeft(options.ResponseTimeout) > TimeSpan.Zero)
+            {
+                // It was sent later than this wait began. If the server takes no requests at all, sending fails by itself.
+            }
+            catch (TimeoutException e)
+            {
+                Abort(new IOException($"The file server {Server} did not answer within {options.ResponseTimeout.TotalSeconds:0} seconds.", e));
+                throw Lost();
+            }
         }
     }
 
@@ -663,8 +680,7 @@ internal sealed class SmbConnection : IAsyncDisposable
         {
             if (!entry.IsAnswered)
             {
-                using var cancel = new SmbRequest(SmbCommand.Cancel, 4, 4);
-                await TransmitAsync(cancel, entry.Credit with { Charge = 0 }, entry).ConfigureAwait(false);
+                outgoing.Add((new(SmbCommand.Cancel, 4, 4), entry));
             }
 
             using var response = await WaitForResponseAsync(entry, CancellationToken.None).ConfigureAwait(false);
@@ -680,44 +696,63 @@ internal sealed class SmbConnection : IAsyncDisposable
         }
     }
 
-    private async Task TransmitAsync(SmbRequest request, SmbCredit credit, SmbSentRequest entry)
+    /// <summary>
+    /// Sends all requests, on a thread of its own. If callers took turns instead, one that waits for a free thread could hold up
+    /// the callers that block all of them.
+    /// </summary>
+    private void Send()
     {
-        await Blocking.EnterAsync(sending).ConfigureAwait(false);
-        try
+        while (true)
         {
-            var creditRequest = credit.Charge == 0 ? 0 : credit.Charge + Math.Clamp(CreditTarget - credits.Available, 0, 64);
-            request.WriteHeader(credit, creditRequest, sessionId, entry.Tree?.Id ?? 0, request.Command == SmbCommand.Cancel ? entry.AsyncId : 0);
-            if (entry.IsHandshake)
+            var (request, entry) = outgoing.Take();
+            using (request)
             {
-                AddToHandshakeHash(request.Message);
-            }
-            else if (!entry.IsEncrypted)
-            {
-                request.Sign(keys!.Outgoing);
+                if (request is not null && closed is null)
+                {
+                    try
+                    {
+                        Transmit(request, entry);
+                        continue;
+                    }
+                    catch (Exception e)
+                    {
+                        Abort(e);
+                    }
+                }
             }
 
-            var packet = request.Finish(entry.IsEncrypted ? keys!.Sealer : null, sessionId);
-            if (Blocking.IsActive)
+            while (outgoing.TryTake(out var unsent))
             {
-                stream.Write(packet.Span);
-            }
-            else
-            {
-                using var deadline = new CancellationTokenSource(options.ResponseTimeout);
-                await stream.WriteAsync(packet, deadline.Token).ConfigureAwait(false);
+                unsent.Request?.Dispose();
             }
 
-            MarkUsed();
+            return;
         }
-        catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException or CryptographicException)
+    }
+
+    private void Transmit(SmbRequest request, SmbSentRequest entry)
+    {
+        var isCancel = request.Command == SmbCommand.Cancel;
+        var credit = isCancel ? entry.Credit with { Charge = 0 } : entry.Credit;
+        var creditRequest = isCancel ? 0 : credit.Charge + Math.Clamp(CreditTarget - credits.Available, 0, 64);
+        request.WriteHeader(credit, creditRequest, sessionId, entry.Tree?.Id ?? 0, isCancel ? entry.AsyncId : 0);
+        if (entry.IsHandshake)
         {
-            Abort(e);
-            throw Lost();
+            AddToHandshakeHash(request.Message);
         }
-        finally
+        else if (!entry.IsEncrypted)
         {
-            sending.Release();
+            request.Sign(keys!.Outgoing);
         }
+
+        var packet = request.Finish(entry.IsEncrypted ? keys!.Sealer : null, sessionId);
+        if (!isCancel)
+        {
+            entry.MarkSent();
+        }
+
+        stream.Write(packet.Span);
+        MarkUsed();
     }
 
     /// <summary>Reads all responses, on a thread of its own, so that they arrive even when the thread pool is busy.</summary>
@@ -846,7 +881,7 @@ internal sealed class SmbConnection : IAsyncDisposable
 /// <summary>A request that is on its way to the server or waits for its answer.</summary>
 internal sealed class SmbSentRequest(SmbCredit credit, bool isHandshake, bool isEncrypted, SmbTree? tree)
 {
-    private readonly long sentAt = Stopwatch.GetTimestamp();
+    private long sentAt;
     private ulong asyncId;
     private long answeredAt;
 
@@ -870,13 +905,23 @@ internal sealed class SmbSentRequest(SmbCredit credit, bool isHandshake, bool is
     public bool IsAnswered => Completion.Task.IsCompleted;
 
     /// <summary>How long the answer took, in <see cref="Stopwatch"/> ticks, whenever the caller looks at it.</summary>
-    public long Latency => Volatile.Read(ref answeredAt) - sentAt;
+    public long Latency => Volatile.Read(ref answeredAt) - Volatile.Read(ref sentAt);
 
     /// <summary>The number the server gave a request that takes long, or 0.</summary>
     public ulong AsyncId
     {
         get => Volatile.Read(ref asyncId);
         set => Volatile.Write(ref asyncId, value);
+    }
+
+    public void MarkSent() => Volatile.Write(ref sentAt, Stopwatch.GetTimestamp());
+
+    /// <summary>What is left of the time the server has to answer, in whole milliseconds. It starts when the request is sent.</summary>
+    public TimeSpan GetTimeLeft(TimeSpan limit)
+    {
+        var start = Volatile.Read(ref sentAt);
+        // Never negative, because a wait of -1 ms has no end.
+        return start == 0 ? limit : TimeSpan.FromMilliseconds(Math.Max(0, Math.Ceiling((limit - Stopwatch.GetElapsedTime(start)).TotalMilliseconds)));
     }
 
     public bool Answer(SmbResponse response)

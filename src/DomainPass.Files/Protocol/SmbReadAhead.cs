@@ -66,7 +66,7 @@ internal sealed class SmbReadAhead(SmbOpenFile file, TransferWindow? window, int
         SmbData data;
         try
         {
-            await FillAsync(ahead, end).ConfigureAwait(false);
+            Fill(ahead, end);
             var start = Stopwatch.GetTimestamp();
             data = await file.FinishReadAsync(next, cancellationToken).ConfigureAwait(false);
             waited = Stopwatch.GetTimestamp() - start;
@@ -88,7 +88,7 @@ internal sealed class SmbReadAhead(SmbOpenFile file, TransferWindow? window, int
         partEnd = position + data.Memory.Length;
         isSequential = true;
         ahead?.Add(data.Memory.Length, waited, Stopwatch.GetTimestamp());
-        await FillAsync(ahead, end).ConfigureAwait(false);
+        Fill(ahead, end);
         return data.Memory;
     }
 
@@ -112,11 +112,11 @@ internal sealed class SmbReadAhead(SmbOpenFile file, TransferWindow? window, int
         window?.Dispose();
     }
 
-    private async ValueTask FillAsync(TransferWindow? ahead, long end)
+    private void Fill(TransferWindow? ahead, long end)
     {
         while (ahead is not null && sentEnd < end && inFlight + ahead.RequestSize <= ahead.Size)
         {
-            var next = await file.TryStartReadAsync(sentEnd, (int)Math.Min(ahead.RequestSize, end - sentEnd)).ConfigureAwait(false);
+            var next = file.TryStartRead(sentEnd, (int)Math.Min(ahead.RequestSize, end - sentEnd));
             if (next is null)
             {
                 return;
